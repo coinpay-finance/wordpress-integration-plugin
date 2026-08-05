@@ -1,0 +1,218 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: CoinPay Payment Gateway for WooCommerce 1.0.0\n"
+"Report-Msgid-Bugs-To: https://coinpay.finance\n"
+"POT-Creation-Date: 2026-08-05T00:00:00+00:00\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Domain: wc-coinpay\n"
+"Language: fa_IR\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "CoinPay"
+msgstr "کوین‌پی"
+
+msgid "Accept cryptocurrency payments through CoinPay."
+msgstr "دریافت پرداخت‌های ارز دیجیتال از طریق کوین‌پی."
+
+msgid "Pay with CoinPay"
+msgstr "پرداخت با کوین‌پی"
+
+msgid "Basic Settings"
+msgstr "تنظیمات پایه"
+
+msgid "Enable/Disable"
+msgstr "فعال‌سازی/غیرفعال‌سازی"
+
+msgid "Enable CoinPay"
+msgstr "فعال‌سازی کوین‌پی"
+
+msgid "Check this box to enable the CoinPay payment gateway."
+msgstr "برای فعال‌سازی درگاه پرداخت کوین‌پی این گزینه را تیک بزنید."
+
+msgid "Title"
+msgstr "عنوان"
+
+msgid "The title customers see for this payment method during checkout."
+msgstr "عنوانی که مشتریان هنگام تسویه حساب برای این روش پرداخت مشاهده می‌کنند."
+
+msgid "Description"
+msgstr "توضیحات"
+
+msgid "The description customers see for this payment method during checkout."
+msgstr "توضیحاتی که مشتریان هنگام تسویه حساب برای این روش پرداخت مشاهده می‌کنند."
+
+msgid "Pay securely with cryptocurrency via CoinPay."
+msgstr "پرداخت امن با ارز دیجیتال از طریق کوین‌پی."
+
+msgid "CoinPay Account Settings"
+msgstr "تنظیمات حساب کوین‌پی"
+
+msgid "API Key"
+msgstr "کلید API"
+
+msgid "Your CoinPay merchant API key, sent as-is in the Authorization header (no \"Bearer\" prefix needed)."
+msgstr "کلید API فروشنده شما در کوین‌پی که عیناً در هدر Authorization ارسال می‌شود (نیازی به پیشوند «Bearer» نیست)."
+
+msgid "Staging Mode"
+msgstr "حالت آزمایشی (Staging)"
+
+msgid "Use the CoinPay staging environment"
+msgstr "استفاده از محیط آزمایشی کوین‌پی"
+
+msgid "Use CoinPay's staging API instead of production. Use this for testing only; no real crypto payments are processed."
+msgstr "استفاده از API آزمایشی کوین‌پی به‌جای محیط عملیاتی. این گزینه فقط برای تست است و هیچ پرداخت واقعی ارز دیجیتالی پردازش نمی‌شود."
+
+msgid "Webhook Settings"
+msgstr "تنظیمات وب‌هوک"
+
+#. translators: %s: webhook URL to configure in the CoinPay dashboard
+msgid "CoinPay confirms payments asynchronously (blockchain confirmations are not instant). Configure the following URL as your webhook endpoint in the CoinPay dashboard so orders are marked paid automatically: %s"
+msgstr "کوین‌پی پرداخت‌ها را به‌صورت غیرهمزمان تأیید می‌کند (تأیید بلاک‌چین آنی نیست). آدرس زیر را در پنل کوین‌پی به‌عنوان آدرس وب‌هوک تنظیم کنید تا سفارش‌ها به‌طور خودکار پرداخت‌شده علامت بخورند: %s"
+
+msgid "Webhook Secret"
+msgstr "کلید محرمانه وب‌هوک"
+
+msgid "The signing secret shown in your CoinPay dashboard for this webhook endpoint. Used to verify that incoming webhook requests really came from CoinPay."
+msgstr "کلید امضایی که در پنل کوین‌پی برای این آدرس وب‌هوک نمایش داده می‌شود. برای تأیید اینکه درخواست‌های وب‌هوک واقعاً از سوی کوین‌پی ارسال شده‌اند استفاده می‌شود."
+
+msgid "Payment Messages"
+msgstr "پیام‌های پرداخت"
+
+msgid "Success Message"
+msgstr "پیام پرداخت موفق"
+
+msgid "Message shown to the customer once payment is confirmed. You can use the {transaction_id} placeholder."
+msgstr "پیامی که پس از تأیید پرداخت به مشتری نمایش داده می‌شود. می‌توانید از شورت‌کد {transaction_id} استفاده کنید."
+
+msgid "Thank you. Your order has been paid successfully."
+msgstr "با تشکر از شما. سفارش شما با موفقیت پرداخت شد."
+
+msgid "Failure Message"
+msgstr "پیام پرداخت ناموفق"
+
+msgid "Message shown to the customer if payment fails. You can use the {fault} placeholder."
+msgstr "پیامی که در صورت ناموفق بودن پرداخت به مشتری نمایش داده می‌شود. می‌توانید از شورت‌کد {fault} استفاده کنید."
+
+msgid "Your payment was not successful. Please try again or contact the site administrator."
+msgstr "پرداخت شما ناموفق بود. لطفاً دوباره تلاش کنید یا با مدیر سایت تماس بگیرید."
+
+msgid "Instructions"
+msgstr "توضیحات تکمیلی"
+
+msgid "Instructions shown to the customer on the order-received page and in the order email after checkout."
+msgstr "توضیحاتی که پس از تسویه حساب در صفحه دریافت سفارش و ایمیل سفارش به مشتری نمایش داده می‌شود."
+
+msgid "CoinPay Payment Gateway"
+msgstr "درگاه پرداخت کوین‌پی"
+
+msgid "Settings for the CoinPay payment gateway."
+msgstr "تنظیمات درگاه پرداخت کوین‌پی."
+
+msgid "Order not found."
+msgstr "سفارش پیدا نشد."
+
+#. translators: %s: the store's active currency code
+msgid "CoinPay cannot process this payment: the store currency (%s) is not USD, and this plugin does not perform currency conversion. Please contact the site administrator."
+msgstr "کوین‌پی نمی‌تواند این پرداخت را پردازش کند: واحد پول فروشگاه (%s) دلار آمریکا نیست و این افزونه تبدیل ارز انجام نمی‌دهد. لطفاً با مدیر سایت تماس بگیرید."
+
+#. translators: %s: order number
+msgid "Order #%s"
+msgstr "سفارش شماره %s"
+
+#. translators: %s: CoinPay transaction id
+msgid "Customer was redirected to CoinPay. Transaction ID: %s"
+msgstr "مشتری به درگاه کوین‌پی هدایت شد. شناسه تراکنش: %s"
+
+msgid "Error connecting to CoinPay: "
+msgstr "خطا در اتصال به کوین‌پی: "
+
+#. translators: %s: CoinPay transaction id
+msgid "Payment confirmed via CoinPay webhook. Transaction ID: %s"
+msgstr "پرداخت از طریق وب‌هوک کوین‌پی تأیید شد. شناسه تراکنش: %s"
+
+#. translators: %s: failure reason from CoinPay
+msgid "CoinPay reported this payment as failed. Reason: %s"
+msgstr "کوین‌پی این پرداخت را ناموفق اعلام کرد. دلیل: %s"
+
+#. translators: 1: webhook status value, 2: CoinPay transaction id
+msgid "CoinPay webhook received with status \"%1$s\" for transaction %2$s."
+msgstr "وب‌هوک کوین‌پی با وضعیت «%1$s» برای تراکنش %2$s دریافت شد."
+
+msgid "Your payment has been sent to CoinPay and is awaiting blockchain confirmation. Your order status will update automatically once it confirms - this can take a few minutes depending on network conditions. There is no need to submit payment again."
+msgstr "پرداخت شما به کوین‌پی ارسال شده و در انتظار تأیید بلاک‌چین است. پس از تأیید، وضعیت سفارش شما به‌طور خودکار به‌روز می‌شود؛ این کار بسته به شرایط شبکه ممکن است چند دقیقه طول بکشد. نیازی به ارسال دوباره پرداخت نیست."
+
+#. translators: %s: link to the CoinPay settings page
+msgid "CoinPay staging mode is active. No real payments will be processed. To change this, go to the gateway settings <a href=\"%s\">here</a>."
+msgstr "حالت آزمایشی کوین‌پی فعال است. هیچ پرداخت واقعی‌ای پردازش نخواهد شد. برای تغییر این حالت به تنظیمات درگاه <a href=\"%s\">اینجا</a> مراجعه کنید."
+
+msgid "The CoinPay API key is empty. Please set it in the gateway settings."
+msgstr "کلید API کوین‌پی خالی است. لطفاً آن را در تنظیمات درگاه وارد کنید."
+
+#. translators: %s: the store's active currency code
+msgid "CoinPay is enabled, but your store currency (%s) is not USD. CoinPay charges in US dollars and this plugin does not convert currencies, so payments will be blocked until the store currency is changed to USD."
+msgstr "کوین‌پی فعال است، اما واحد پول فروشگاه شما (%s) دلار آمریکا نیست. کوین‌پی به دلار آمریکا هزینه دریافت می‌کند و این افزونه تبدیل ارز انجام نمی‌دهد، بنابراین تا زمانی که واحد پول فروشگاه به دلار تغییر نکند، پرداخت‌ها مسدود خواهند بود."
+
+msgid "You do not have permission to view this information."
+msgstr "شما دسترسی لازم برای مشاهده این اطلاعات را ندارید."
+
+msgid "You must set your CoinPay API key in the gateway settings to use this feature."
+msgstr "برای استفاده از این قابلیت باید کلید API کوین‌پی خود را در تنظیمات درگاه وارد کنید."
+
+msgid "No CoinPay transaction was found for this order."
+msgstr "هیچ تراکنش کوین‌پی برای این سفارش یافت نشد."
+
+msgid "Transaction Information"
+msgstr "اطلاعات تراکنش"
+
+msgid "Transaction ID"
+msgstr "شناسه تراکنش"
+
+msgid "Status"
+msgstr "وضعیت"
+
+msgid "Amount (USD)"
+msgstr "مبلغ (دلار آمریکا)"
+
+msgid "Network"
+msgstr "شبکه"
+
+msgid "Transaction Hash"
+msgstr "هش تراکنش"
+
+msgid "Reason"
+msgstr "دلیل"
+
+msgid "Order Created (Jalali)"
+msgstr "تاریخ ثبت سفارش (شمسی)"
+
+msgid "Error retrieving transaction information: "
+msgstr "خطا در دریافت اطلاعات تراکنش: "
+
+msgid "You do not have permission to perform this action."
+msgstr "شما دسترسی لازم برای انجام این عملیات را ندارید."
+
+#. translators: %s: CoinPay transaction id
+msgid "Payment confirmed via manual check. Transaction ID: %s"
+msgstr "پرداخت از طریق بررسی دستی تأیید شد. شناسه تراکنش: %s"
+
+#. translators: %s: CoinPay transaction id
+msgid "Payment confirmed. Transaction ID: %s"
+msgstr "پرداخت تأیید شد. شناسه تراکنش: %s"
+
+msgid "The transaction is still pending confirmation."
+msgstr "تراکنش هنوز در انتظار تأیید است."
+
+#. translators: 1: status value, 2: failure reason
+msgid "Transaction status: %1$s. Reason: %2$s"
+msgstr "وضعیت تراکنش: %1$s. دلیل: %2$s"
+
+msgid "Error: "
+msgstr "خطا: "
+
+msgid "Re-check Transaction Status"
+msgstr "بررسی مجدد وضعیت تراکنش"
+
+msgid "Checking transaction..."
+msgstr "در حال بررسی تراکنش..."

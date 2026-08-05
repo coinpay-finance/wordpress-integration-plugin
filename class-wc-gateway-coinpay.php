@@ -4,78 +4,72 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-require_once plugin_dir_path(__FILE__) . 'CoinpayHelperClass.php';
-define('WC_CPAL_TEXT_DOMAIN', 'wc-cpal');
+require_once plugin_dir_path(__FILE__) . 'includes/class-coinpay-api-client.php';
+require_once plugin_dir_path(__FILE__) . 'includes/class-coinpay-webhook-verifier.php';
+
+define('WC_COINPAY_TEXT_DOMAIN', 'wc-coinpay');
 
 add_action('plugins_loaded', 'load_coinpay_textdomain');
 function load_coinpay_textdomain() {
-    load_plugin_textdomain(WC_CPAL_TEXT_DOMAIN, false, dirname(plugin_basename(__FILE__)) . '/languages/');
+    load_plugin_textdomain(WC_COINPAY_TEXT_DOMAIN, false, dirname(plugin_basename(__FILE__)) . '/languages/');
 }
 
 function Load_CoinPay_Gateway() {
-    if (!function_exists('Woocommerce_Add_CoinPay_Gateway') && class_exists('WC_Payment_Gateway') && !class_exists('WC_CPal')) {
+    if (!function_exists('Woocommerce_Add_CoinPay_Gateway') && class_exists('WC_Payment_Gateway') && !class_exists('WC_COINPAY')) {
         add_filter('woocommerce_payment_gateways', 'Woocommerce_Add_CoinPay_Gateway');
         function Woocommerce_Add_CoinPay_Gateway($methods) {
             $methods[] = 'WC_COINPAY';
             return $methods;
         }
-//        add_filter('woocommerce_currencies', 'add_IR_currency');
-//        if (!function_exists('add_IR_currency')){
-//            function add_IR_currency($currencies) {
-//                $currencies['IRR'] = __('ریال', WC_CPAL_TEXT_DOMAIN);
-//                $currencies['IRT'] = __('تومان', WC_CPAL_TEXT_DOMAIN);
-//                $currencies['IRHR'] = __('هزار ریال', WC_CPAL_TEXT_DOMAIN);
-//                $currencies['IRHT'] = __('هزار تومان', WC_CPAL_TEXT_DOMAIN);
-//                return $currencies;
-//            }
-//        }
-//        add_filter('woocommerce_currency_symbol', 'add_IR_currency_symbol', 10, 2);
-//        if (!function_exists('add_IR_currency_symbol')){
-//            function add_IR_currency_symbol($currency_symbol, $currency) {
-//                switch ($currency) {
-//                    case 'IRR':
-//                        $currency_symbol = 'ریال';
-//                        break;
-//                    case 'IRT':
-//                        $currency_symbol = 'تومان';
-//                        break;
-//                    case 'IRHR':
-//                        $currency_symbol = 'هزار ریال';
-//                        break;
-//                    case 'IRHT':
-//                        $currency_symbol = 'هزار تومان';
-//                        break;
-//                }
-//                return $currency_symbol;
-//            }
-//        }
+
+        /**
+         * WC_COINPAY
+         *
+         * WooCommerce payment gateway for CoinPay (https://coinpay.finance).
+         *
+         * Payment flow:
+         * 1. process_payment() redirects the customer to this gateway's WooCommerce
+         *    "pay for order" receipt page, which fires Send_to_CoinPay_Gateway().
+         * 2. Send_to_CoinPay_Gateway() calls the CoinPay API to create a payment and
+         *    redirects the customer straight to the URL CoinPay returns - there is no
+         *    separate "authority + start-pay URL" construction step like the legacy
+         *    card-payment flow this replaced.
+         * 3. When the customer completes (or abandons) the CoinPay checkout, CoinPay
+         *    redirects their browser back to WooCommerce's own order-received
+         *    ("thank you") page. That page reads the order's real status from the
+         *    database, never from the redirect's query string, and thankyou_page()
+         *    adds a "your payment is awaiting confirmation" note if it isn't paid yet.
+         * 4. The authoritative confirmation is a server-to-server webhook
+         *    (handle_webhook(), registered as the REST route POST /wp-json/coinpay/v1/webhook)
+         *    that CoinPay calls once the blockchain transaction confirms. Only that
+         *    webhook calls $order->payment_complete().
+         *
+         * This is deliberate: blockchain confirmations are asynchronous, so the
+         * browser redirect can happen well before (or without) an actual payment
+         * confirmation, and must never be trusted to mark an order paid.
+         */
         class WC_COINPAY extends WC_Payment_Gateway {
-            public $merchantCode;
-            public $sandbox;
+            public $api_key;
+            public $staging;
+            public $webhook_secret;
             public $successMessage;
             public $failedMessage;
-            public $trustLogo;
-            public $coinpay;
             public $instructions;
-            public $accessToken;
+            /** @var CoinPay_Api_Client */
+            public $api_client;
+
+            const WEBHOOK_NAMESPACE = 'coinpay/v1';
+            const WEBHOOK_ROUTE = '/webhook';
+            const SUPPORTED_CURRENCY = 'USD';
+
             public function __construct() {
                 $this->id = 'WC_COINPAY';
-                $this->method_title = __('پرداخت امن کوین‌پی', WC_CPAL_TEXT_DOMAIN);
-                $this->method_description = __('تنظیمات درگاه پرداخت کوین‌پی برای افزونه فروشگاه ساز ووکامرس', WC_CPAL_TEXT_DOMAIN);
-                $this->icon = apply_filters('WC_CPal_logo', plugin_dir_url(__FILE__) . 'assets/images/logo.svg');
+                $this->method_title = __('CoinPay', WC_COINPAY_TEXT_DOMAIN);
+                $this->method_description = __('Accept cryptocurrency payments through CoinPay.', WC_COINPAY_TEXT_DOMAIN);
+                $this->icon = apply_filters('wc_coinpay_logo', plugin_dir_url(__FILE__) . 'assets/images/logo.svg');
                 $this->has_fields = true;
                 $this->supports = array(
                     'products',
-                    'tokenization',
-                    'refunds',
-                    'subscriptions',
-                    'subscription_cancellation',
-                    'subscription_suspension',
-                    'subscription_reactivation',
-                    'subscription_amount_changes',
-                    'subscription_date_changes',
-                    'subscription_payment_method_change',
-                    'pre-orders',
                     'wc-blocks',
                 );
                 $this->init_form_fields();
@@ -84,136 +78,153 @@ function Load_CoinPay_Gateway() {
 
                 $this->title = $this->get_option('title');
                 $this->description = $this->get_option('description');
-                $this->merchantCode = $this->get_option('merchantcode');
-                $this->sandbox = ($this->get_option('sandbox') === 'yes') ? true : false;
+                $this->api_key = CoinPay_Api_Client::sanitize_api_key($this->get_option('api_key'));
+                $this->staging = ('yes' === $this->get_option('staging'));
+                $this->webhook_secret = $this->get_option('webhook_secret');
                 $this->successMessage = $this->get_option('success_message');
                 $this->failedMessage = $this->get_option('failed_message');
                 $this->instructions = $this->get_option('instructions');
-                $this->trustLogo = $this->get_option('trust_logo');
-                $this->accessToken = $this->sanitize_access_token($this->get_option('access_token'));
-                $this->order_button_text = __('پرداخت با کوین‌پی', WC_CPAL_TEXT_DOMAIN);
-                $this->coinpay = new CoinpayHelperClass($this->merchantCode, $this->sandbox, $this->accessToken);
+                $this->order_button_text = __('Pay with CoinPay', WC_COINPAY_TEXT_DOMAIN);
+
+                $this->api_client = new CoinPay_Api_Client($this->api_key, $this->staging);
+
                 add_action('woocommerce_update_options_payment_gateways_' . $this->id, array($this, 'process_admin_options'));
                 add_action('woocommerce_receipt_' . $this->id, array($this, 'Send_to_CoinPay_Gateway'));
-                add_action('woocommerce_api_' . strtolower(get_class($this)), array($this, 'Return_from_CoinPay_Gateway'));
                 add_action('woocommerce_email_after_order_table', array($this, 'email_instructions'), 10, 3);
                 add_action('woocommerce_thankyou_' . $this->id, array($this, 'thankyou_page'));
-                add_action('woocommerce_order_status_refunded', array($this, 'process_refund'), 10, 2);
-                if (is_admin() && $this->sandbox) {
-                    add_action('admin_bar_menu', array($this, 'add_sandbox_notice_to_admin_bar'), 100);
+
+                add_action('rest_api_init', array($this, 'register_webhook_route'));
+
+                if (is_admin() && $this->staging) {
+                    add_action('admin_bar_menu', array($this, 'add_staging_notice_to_admin_bar'), 100);
                 }
-                add_action('admin_notices', array($this, 'admin_notice_missing_merchantcode'));
-                add_action('admin_notices', array($this, 'admin_notice_missing_accesstoken'));
+                add_action('admin_notices', array($this, 'admin_notice_missing_api_key'));
+                add_action('admin_notices', array($this, 'admin_notice_unsupported_currency'));
             }
+
             public function init_form_fields() {
+                $webhook_url = rest_url(self::WEBHOOK_NAMESPACE . self::WEBHOOK_ROUTE);
+
                 $this->form_fields = apply_filters(
-                    'WC_CPal_Config',
+                    'wc_coinpay_settings_fields',
                     array(
                         'base_config' => array(
-                            'title' => __('تنظیمات پایه ای', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Basic Settings', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'title',
                             'description' => '',
                         ),
                         'enabled' => array(
-                            'title' => __('فعالسازی/غیرفعالسازی', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Enable/Disable', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'checkbox',
-                            'label' => __('فعالسازی درگاه کوین‌پی', WC_CPAL_TEXT_DOMAIN),
-                            'description' => __('برای فعالسازی درگاه پرداخت کوین‌پی باید چک باکس را تیک بزنید', WC_CPAL_TEXT_DOMAIN),
+                            'label' => __('Enable CoinPay', WC_COINPAY_TEXT_DOMAIN),
+                            'description' => __('Check this box to enable the CoinPay payment gateway.', WC_COINPAY_TEXT_DOMAIN),
                             'default' => 'yes',
                             'desc_tip' => true,
                         ),
                         'title' => array(
-                            'title' => __('عنوان درگاه', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Title', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'text',
-                            'description' => __('عنوان درگاه که در طی خرید به مشتری نمایش داده می‌شود', WC_CPAL_TEXT_DOMAIN),
-                            'default' => __('پرداخت امن کوین‌پی', WC_CPAL_TEXT_DOMAIN),
+                            'description' => __('The title customers see for this payment method during checkout.', WC_COINPAY_TEXT_DOMAIN),
+                            'default' => __('CoinPay', WC_COINPAY_TEXT_DOMAIN),
                             'desc_tip' => true,
                         ),
                         'description' => array(
-                            'title' => __('توضیحات درگاه', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Description', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'textarea',
                             'desc_tip' => true,
-                            'description' => __('توضیحاتی که در طی عملیات پرداخت برای درگاه نمایش داده خواهد شد', WC_CPAL_TEXT_DOMAIN),
-                            'default' => __('پرداخت امن به وسیله کلیه کارت‌های عضو شتاب از طریق درگاه کوین‌پی', WC_CPAL_TEXT_DOMAIN),
+                            'description' => __('The description customers see for this payment method during checkout.', WC_COINPAY_TEXT_DOMAIN),
+                            'default' => __('Pay securely with cryptocurrency via CoinPay.', WC_COINPAY_TEXT_DOMAIN),
                         ),
                         'account_config' => array(
-                            'title' => __('تنظیمات حساب کوین‌پی', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('CoinPay Account Settings', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'title',
                             'description' => '',
                         ),
-                        'merchantcode' => array(
-                            'title' => __('مرچنت کد', WC_CPAL_TEXT_DOMAIN),
-                            'type' => 'text',
-                            'description' => __('مرچنت کد درگاه کوین‌پی', WC_CPAL_TEXT_DOMAIN),
-                            'default' => '',
-                            'desc_tip' => true,
-                        ),
-                        'access_token' => array(
-                            'title' => __('توکن دسترسی (اختیاری ویژه سرویس استرداد وجه)', WC_CPAL_TEXT_DOMAIN),
+                        'api_key' => array(
+                            'title' => __('API Key', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'password',
-                            'description' => __('توکن دسترسی برای استفاده از API گراف‌کیوال کوین‌پی', WC_CPAL_TEXT_DOMAIN),
+                            'description' => __('Your CoinPay merchant API key, sent as-is in the Authorization header (no "Bearer" prefix needed).', WC_COINPAY_TEXT_DOMAIN),
                             'default' => '',
                             'desc_tip' => true,
                         ),
-                        'sandbox' => array(
-                            'title' => __('حالت آزمایشی (Sandbox)', WC_CPAL_TEXT_DOMAIN),
+                        'staging' => array(
+                            'title' => __('Staging Mode', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'checkbox',
-                            'label' => __('فعالسازی حالت آزمایشی', WC_CPAL_TEXT_DOMAIN),
-                            'description' => __('برای تست درگاه پرداخت از حالت آزمایشی استفاده کنید.', WC_CPAL_TEXT_DOMAIN),
+                            'label' => __('Use the CoinPay staging environment', WC_COINPAY_TEXT_DOMAIN),
+                            'description' => __('Use CoinPay\'s staging API instead of production. Use this for testing only; no real crypto payments are processed.', WC_COINPAY_TEXT_DOMAIN),
                             'default' => 'no',
                             'desc_tip' => true,
                         ),
+                        'webhook_config' => array(
+                            'title' => __('Webhook Settings', WC_COINPAY_TEXT_DOMAIN),
+                            'type' => 'title',
+                            /* translators: %s: webhook URL to configure in the CoinPay dashboard */
+                            'description' => sprintf(
+                                __('CoinPay confirms payments asynchronously (blockchain confirmations are not instant). Configure the following URL as your webhook endpoint in the CoinPay dashboard so orders are marked paid automatically: %s', WC_COINPAY_TEXT_DOMAIN),
+                                '<code>' . esc_html($webhook_url) . '</code>'
+                            ),
+                        ),
+                        'webhook_secret' => array(
+                            'title' => __('Webhook Secret', WC_COINPAY_TEXT_DOMAIN),
+                            'type' => 'password',
+                            'description' => __('The signing secret shown in your CoinPay dashboard for this webhook endpoint. Used to verify that incoming webhook requests really came from CoinPay.', WC_COINPAY_TEXT_DOMAIN),
+                            'default' => '',
+                            'desc_tip' => true,
+                        ),
                         'payment_config' => array(
-                            'title' => __('تنظیمات عملیات پرداخت', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Payment Messages', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'title',
                             'description' => '',
                         ),
                         'success_message' => array(
-                            'title' => __('پیام پرداخت موفق', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Success Message', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'textarea',
-                            'description' => __('متن پیامی که می‌خواهید بعد از پرداخت موفق به کاربر نمایش دهید را وارد نمایید. می‌توانید از شورت کد {transaction_id} برای نمایش کد رهگیری استفاده کنید.', WC_CPAL_TEXT_DOMAIN),
-                            'default' => __('با تشکر از شما. سفارش شما با موفقیت پرداخت شد.', WC_CPAL_TEXT_DOMAIN),
+                            'description' => __('Message shown to the customer once payment is confirmed. You can use the {transaction_id} placeholder.', WC_COINPAY_TEXT_DOMAIN),
+                            'default' => __('Thank you. Your order has been paid successfully.', WC_COINPAY_TEXT_DOMAIN),
                         ),
                         'failed_message' => array(
-                            'title' => __('پیام پرداخت ناموفق', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Failure Message', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'textarea',
-                            'description' => __('متن پیامی که می‌خواهید بعد از پرداخت ناموفق به کاربر نمایش دهید را وارد نمایید. می‌توانید از شورت کد {fault} برای نمایش دلیل خطای رخ داده استفاده کنید.', WC_CPAL_TEXT_DOMAIN),
-                            'default' => __('پرداخت شما ناموفق بوده است. لطفاً مجدداً تلاش نمایید یا در صورت بروز اشکال با مدیر سایت تماس بگیرید.', WC_CPAL_TEXT_DOMAIN),
+                            'description' => __('Message shown to the customer if payment fails. You can use the {fault} placeholder.', WC_COINPAY_TEXT_DOMAIN),
+                            'default' => __('Your payment was not successful. Please try again or contact the site administrator.', WC_COINPAY_TEXT_DOMAIN),
                         ),
                         'instructions' => array(
-                            'title' => __('توضیحات پس از خرید', WC_CPAL_TEXT_DOMAIN),
+                            'title' => __('Instructions', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'textarea',
-                            'description' => __('دستورالعمل‌هایی که پس از تکمیل پرداخت به مشتری نمایش داده می‌شود.', WC_CPAL_TEXT_DOMAIN),
+                            'description' => __('Instructions shown to the customer on the order-received page and in the order email after checkout.', WC_COINPAY_TEXT_DOMAIN),
                             'default' => '',
                             'desc_tip' => true,
-                        ),
-                        'trust_logo' => array(
-                            'title' => __('کد تراست لوگوی کوین‌پی', WC_CPAL_TEXT_DOMAIN),
-                            'type' => 'trust_logo',
-                            'description' => __('کد تراست لوگوی کوین‌پی را کپی نمایید و در فوتر سایت خود قرار دهید.', WC_CPAL_TEXT_DOMAIN),
-                            'default' => '<style>#coinpay{margin:auto} #coinpay img {width: 80px;}</style>
-                            <div id="coinpay"><script src="https://www.coinpay.com/webservice/TrustCode" type="text/javascript"></script></div>',
                         ),
                     )
                 );
             }
+
             public function admin_options() {
-                echo '<h3>' . __('درگاه پرداخت کوین‌پی', WC_CPAL_TEXT_DOMAIN) . '</h3>';
-                echo '<p>' . __('تنظیمات درگاه پرداخت کوین‌پی برای ووکامرس', WC_CPAL_TEXT_DOMAIN) . '</p>';
+                echo '<h3>' . esc_html__('CoinPay Payment Gateway', WC_COINPAY_TEXT_DOMAIN) . '</h3>';
+                echo '<p>' . esc_html__('Settings for the CoinPay payment gateway.', WC_COINPAY_TEXT_DOMAIN) . '</p>';
                 echo '<table class="form-table">';
                 $this->generate_settings_html();
                 echo '</table>';
             }
+
             public function get_icon() {
-                $icon = '<img src="' . plugin_dir_url(__FILE__) . 'assets/images/logo.svg" alt="کوین‌پی" />';
+                $icon = '<img src="' . esc_url(plugin_dir_url(__FILE__) . 'assets/images/logo.svg') . '" alt="CoinPay" />';
                 return apply_filters('woocommerce_gateway_icon', $icon, $this->id);
             }
+
             public function payment_fields() {
                 if ($this->description) {
                     echo wpautop(wptexturize($this->description));
                 }
-                echo $this->trustLogo;
             }
+
+            public function is_available() {
+                if (!parent::is_available()) {
+                    return false;
+                }
+                return !empty($this->api_key);
+            }
+
             public function process_payment($order_id) {
                 $order = wc_get_order($order_id);
                 return array(
@@ -221,171 +232,230 @@ function Load_CoinPay_Gateway() {
                     'redirect' => $order->get_checkout_payment_url(true),
                 );
             }
-            public function tokenization_script() {
-                if (!$this->supports('tokenization')) {
-                    return;
-                }
-                wp_enqueue_script('wc-credit-card-form');
+
+            /**
+             * Whether the store's active currency is one CoinPay can charge in.
+             *
+             * CoinPay's create-payment API expects a plain dollar amount with no
+             * currency code alongside it - there is no per-request currency
+             * parameter. This plugin does not perform FX conversion, so it only
+             * supports stores whose active WooCommerce currency is already USD;
+             * sending e.g. a EUR total as though it were USD would silently
+             * overcharge or undercharge every customer.
+             */
+            public function is_store_currency_supported() {
+                return get_woocommerce_currency() === self::SUPPORTED_CURRENCY;
             }
-            public function save_payment_method_checkbox() {
-                ?>
-                <p class="form-row">
-                    <label for="wc-<?php echo esc_attr($this->id); ?>-new-payment-method">
-                        <input id="wc-<?php echo esc_attr($this->id); ?>-new-payment-method" name="wc-<?php echo esc_attr($this->id); ?>-new-payment-method" type="checkbox" value="true" style="width:auto;" /> <?php esc_html_e('ذخیره روش پرداخت برای خریدهای بعدی', WC_CPAL_TEXT_DOMAIN); ?>
-                    </label>
-                </p>
-                <?php
-            }
+
+            /**
+             * Create the CoinPay payment and redirect the customer to it.
+             *
+             * Replaces the old ZarinPal "authority" flow entirely: there is no
+             * separate authorization + StartPay-URL step, and the amount is sent
+             * as a plain USD number rather than a Rial value multiplied by a
+             * currency-unit factor (irt/irhr/irht).
+             */
             public function Send_to_CoinPay_Gateway($order_id) {
                 $order = wc_get_order($order_id);
-                $currency = $order->get_currency();
-                $amount = intval($order->get_total());
-                $currency = strtolower($currency);
-                if ($currency === 'irht') {
-                    $amount *= 10000;
-                } elseif ($currency === 'irhr') {
-                    $amount *= 1000;
-                } elseif ($currency === 'irt') {
-                    $amount *= 10;
-                }
-                $callback_url = add_query_arg('wc_order', $order_id, WC()->api_request_url('WC_CPal'));
-                $description = 'خرید به شماره سفارش: ' . $order->get_order_number();
-                $description .= ' | خریدار: ' . $order->get_billing_first_name() . ' ' . $order->get_billing_last_name();
-                $mobile = $order->get_billing_phone();
-                $email = $order->get_billing_email();
-                $cart_items = array();
-                foreach ($order->get_items() as $item_id => $item) {
-                    $product_name = $item->get_name();
-                    $quantity = $item->get_quantity();
-                    $total = $item->get_total();
-                    $subtotal = $item->get_subtotal();
-                    $unit_price = $subtotal / $quantity;
-                    $cart_items[] = array(
-                        'product_name' => $product_name,
-                        'quantity' => $quantity,
-                        'unit_price' => $unit_price,
-                        'total' => $total,
-                    );
-                }
-                $discount_total = $order->get_discount_total();
-                $total_amount = $order->get_total();
-                $cart_data = array(
-                    'items' => $cart_items,
-                    'discount' => $discount_total,
-                    'total' => $total_amount,
-                );
-                $cart_json = json_encode($cart_data);
-                $referrer_id = get_option('wc_cpal_referrer_id', null);
-                $metadata = array(
-                    'email' => $email,
-                    'mobile' => $mobile,
-                );
-                try {
-                    $authority = $this->coinpay->requestPayment(
-                        $amount,
-                        $callback_url,
-                        $description,
-                        $metadata,
-                        $cart_json,
-                        $referrer_id
-                    );
-                    $order->update_meta_data('_coinpay_authority', $authority);
-                    $order->save();
-                    $note = sprintf(__('کاربر به درگاه پرداخت هدایت شد. شناسه تراکنش: %s', WC_CPAL_TEXT_DOMAIN), $authority);
-                    $order->add_order_note($note);
-                    wp_redirect($this->coinpay->getRedirectUrl($authority));
-                    exit;
-                } catch (Exception $e) {
-                    wc_add_notice(__('خطا در اتصال به درگاه پرداخت: ', WC_CPAL_TEXT_DOMAIN) . $e->getMessage(), 'error');
-                    return;
-                }
-            }
-            public function Return_from_CoinPay_Gateway() {
-                global $woocommerce;
-                $order_id = isset($_GET['wc_order']) ? sanitize_text_field($_GET['wc_order']) : 0;
-                $order = wc_get_order($order_id);
                 if (!$order) {
-                    wc_add_notice(__('سفارش پیدا نشد.', WC_CPAL_TEXT_DOMAIN), 'error');
+                    wc_add_notice(__('Order not found.', WC_COINPAY_TEXT_DOMAIN), 'error');
                     wp_redirect(wc_get_checkout_url());
                     exit;
                 }
-                if (isset($_GET['Status']) && $_GET['Status'] === 'OK') {
-                    $authority = sanitize_text_field($_GET['Authority']);
-                    $amount = intval($order->get_total());
-                    $currency = $order->get_currency();
-                    $currency = strtolower($currency);
-                    if ($currency === 'irht') {
-                        $amount *= 10000;
-                    } elseif ($currency === 'irhr') {
-                        $amount *= 1000;
-                    } elseif ($currency === 'irt') {
-                        $amount *= 10;
-                    }
-                    try {
-                        $response = $this->coinpay->verifyPayment($authority, $amount);
-                        if ($response['code'] == 100) {
-                            $transaction_id = $response['ref_id'];
-                            $order->payment_complete($transaction_id);
-                            $order->add_order_note(sprintf(__('پرداخت با موفقیت انجام شد. کد رهگیری: %s', WC_CPAL_TEXT_DOMAIN), $transaction_id));
-                            wc_add_notice(str_replace('{transaction_id}', $transaction_id, $this->successMessage), 'success');
-                            $woocommerce->cart->empty_cart();
-                            wp_redirect($this->get_return_url($order));
-                            exit;
-                        } else {
-                            throw new Exception('تراکنش ناموفق بود.');
+
+                if (!$this->is_store_currency_supported()) {
+                    wc_add_notice(
+                        sprintf(
+                            /* translators: %s: the store's active currency code */
+                            __('CoinPay cannot process this payment: the store currency (%s) is not USD, and this plugin does not perform currency conversion. Please contact the site administrator.', WC_COINPAY_TEXT_DOMAIN),
+                            get_woocommerce_currency()
+                        ),
+                        'error'
+                    );
+                    wp_redirect(wc_get_checkout_url());
+                    exit;
+                }
+
+                $amount = round((float) $order->get_total(), 2);
+                $redirect_url = $order->get_checkout_order_received_url();
+                $client_ref_id = $order_id . '-' . $order->get_order_key();
+                $description = sprintf(
+                    /* translators: %s: order number */
+                    __('Order #%s', WC_COINPAY_TEXT_DOMAIN),
+                    $order->get_order_number()
+                );
+                $name = trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name());
+                $payer_identity = $order->get_billing_email();
+                if (empty($payer_identity)) {
+                    $payer_identity = $order->get_billing_phone();
+                }
+
+                try {
+                    $payment = $this->api_client->create_payment(
+                        $amount,
+                        $redirect_url,
+                        $client_ref_id,
+                        $payer_identity,
+                        $name,
+                        $description
+                    );
+
+                    $order->update_meta_data('_coinpay_transaction_id', $payment['transaction_id']);
+                    $order->save();
+                    $order->add_order_note(sprintf(
+                        /* translators: %s: CoinPay transaction id */
+                        __('Customer was redirected to CoinPay. Transaction ID: %s', WC_COINPAY_TEXT_DOMAIN),
+                        $payment['transaction_id']
+                    ));
+
+                    wp_redirect($payment['url']);
+                    exit;
+                } catch (Exception $e) {
+                    wc_add_notice(__('Error connecting to CoinPay: ', WC_COINPAY_TEXT_DOMAIN) . $e->getMessage(), 'error');
+                    wp_redirect(wc_get_checkout_url());
+                    exit;
+                }
+            }
+
+            /**
+             * Register the REST route CoinPay's webhook posts to.
+             *
+             * A REST route is used (rather than the older `woocommerce_api_*`
+             * query-var style) so the raw, unparsed request body can be read
+             * exactly as CoinPay signed it - required for HMAC verification.
+             * `permission_callback` is intentionally public: authentication
+             * happens inside handle_webhook() via the HMAC/legacy secret check,
+             * not via WordPress capabilities (CoinPay's server has none).
+             */
+            public function register_webhook_route() {
+                register_rest_route(self::WEBHOOK_NAMESPACE, self::WEBHOOK_ROUTE, array(
+                    'methods' => WP_REST_Server::CREATABLE,
+                    'callback' => array($this, 'handle_webhook'),
+                    'permission_callback' => '__return_true',
+                ));
+            }
+
+            /**
+             * Handle an incoming CoinPay webhook delivery.
+             *
+             * This is the ONLY code path in this plugin that ever marks an order
+             * paid. The browser redirect-back (see thankyou_page()) never does,
+             * because blockchain confirmation is asynchronous and the browser
+             * returning does not mean the payment has actually confirmed.
+             */
+            public function handle_webhook(WP_REST_Request $request) {
+                $raw_body = $request->get_body();
+
+                $signature = $request->get_header('x-coinpay-signature');
+                $timestamp = $request->get_header('x-coinpay-timestamp');
+                $delivery_id = $request->get_header('x-coinpay-delivery');
+                $legacy_secret = $request->get_header('secret');
+
+                $authenticated = false;
+                if (!empty($signature)) {
+                    $authenticated = CoinPay_Webhook_Verifier::verify($raw_body, $timestamp, $delivery_id, $this->webhook_secret, $signature);
+                } elseif (!empty($legacy_secret)) {
+                    $authenticated = CoinPay_Webhook_Verifier::verify_legacy($this->webhook_secret, $legacy_secret);
+                }
+
+                if (!$authenticated) {
+                    return new WP_REST_Response(array(
+                        'status' => 'error',
+                        'message' => 'Invalid or missing webhook signature.',
+                    ), 401);
+                }
+
+                $payload = json_decode($raw_body, true);
+                if (!is_array($payload)) {
+                    return new WP_REST_Response(array(
+                        'status' => 'error',
+                        'message' => 'Invalid JSON payload.',
+                    ), 400);
+                }
+
+                $transaction_id = isset($payload['transaction_id']) ? sanitize_text_field((string) $payload['transaction_id']) : '';
+                $status = isset($payload['status']) ? sanitize_text_field((string) $payload['status']) : '';
+                $reason = isset($payload['reason']) ? sanitize_text_field((string) $payload['reason']) : '';
+                $transaction_hash = isset($payload['transaction_hash']) ? sanitize_text_field((string) $payload['transaction_hash']) : '';
+
+                if (empty($transaction_id)) {
+                    return new WP_REST_Response(array(
+                        'status' => 'error',
+                        'message' => 'Missing transaction_id.',
+                    ), 400);
+                }
+
+                $order = $this->find_order_by_transaction_id($transaction_id);
+                if (!$order) {
+                    return new WP_REST_Response(array(
+                        'status' => 'error',
+                        'message' => 'No order found for this transaction_id.',
+                    ), 404);
+                }
+
+                if ('completed' === $status) {
+                    if (!$order->is_paid()) {
+                        $order->payment_complete($transaction_id);
+                        if (!empty($transaction_hash)) {
+                            $order->update_meta_data('_coinpay_transaction_hash', $transaction_hash);
                         }
-                    } catch (Exception $e) {
-                        wc_add_notice(str_replace('{fault}', $e->getMessage(), $this->failedMessage), 'error');
-                        wp_redirect(wc_get_checkout_url());
-                        exit;
+                        $order->add_order_note(sprintf(
+                            /* translators: %s: CoinPay transaction id */
+                            __('Payment confirmed via CoinPay webhook. Transaction ID: %s', WC_COINPAY_TEXT_DOMAIN),
+                            $transaction_id
+                        ));
+                        $order->save();
+                    }
+                } elseif ('failed' === $status) {
+                    if (!$order->is_paid()) {
+                        $order->update_status('failed', sprintf(
+                            /* translators: %s: failure reason from CoinPay */
+                            __('CoinPay reported this payment as failed. Reason: %s', WC_COINPAY_TEXT_DOMAIN),
+                            $reason
+                        ));
                     }
                 } else {
-                    wc_add_notice(str_replace('{fault}', 'تراکنش توسط کاربر لغو شد.', $this->failedMessage), 'error');
-                    wp_redirect(wc_get_checkout_url());
-                    exit;
+                    $order->add_order_note(sprintf(
+                        /* translators: 1: webhook status value, 2: CoinPay transaction id */
+                        __('CoinPay webhook received with status "%1$s" for transaction %2$s.', WC_COINPAY_TEXT_DOMAIN),
+                        $status,
+                        $transaction_id
+                    ));
                 }
+
+                return new WP_REST_Response(array('status' => 'ok'), 200);
             }
-            public function process_refund($order_id, $amount = null, $reason = 'CUSTOMER_REQUEST') {
+
+            /**
+             * @return WC_Order|false
+             */
+            private function find_order_by_transaction_id($transaction_id) {
+                $orders = wc_get_orders(array(
+                    'limit' => 1,
+                    'meta_key' => '_coinpay_transaction_id',
+                    'meta_value' => $transaction_id,
+                ));
+
+                return !empty($orders) ? $orders[0] : false;
+            }
+
+            /**
+             * The order-received ("thank you") page CoinPay redirects the customer
+             * back to. This must never trust query parameters to decide whether the
+             * order is paid - it only reflects the order's real, database-backed
+             * status, and the webhook (handle_webhook()) is what actually updates
+             * that status.
+             */
+            public function thankyou_page($order_id) {
                 $order = wc_get_order($order_id);
-                if (!$amount) {
-                    return new WP_Error('invalid_amount', __('مبلغ استرداد معتبر نیست.', WC_CPAL_TEXT_DOMAIN));
+                if ($order && !$order->is_paid()) {
+                    echo wpautop(wptexturize(__('Your payment has been sent to CoinPay and is awaiting blockchain confirmation. Your order status will update automatically once it confirms - this can take a few minutes depending on network conditions. There is no need to submit payment again.', WC_COINPAY_TEXT_DOMAIN)));
                 }
-                $settings = get_option('woocommerce_WC_CPal_settings');
-                $accessToken = isset($settings['access_token']) ? $settings['access_token'] : '';
-                if (empty($accessToken)) {
-                    return new WP_Error('no_access_token', __('برای استفاده از این سرویس باید توکن دسترسی خود را در تنظیمات درگاه کوین پی وارد نمایید.', WC_CPAL_TEXT_DOMAIN));
-                }
-                $authority = $order->get_meta('_coinpay_authority');
-                if (!$authority) {
-                    return new WP_Error('no_authority', __('شناسه تراکنش کوین‌پی برای این سفارش یافت نشد.', WC_CPAL_TEXT_DOMAIN));
-                }
-                try {
-                    $transactions = $this->coinpay->getTransactions($authority);
-                    if (!empty($transactions)) {
-                        $transaction_info = $transactions[0];
-                        $transaction_id = $transaction_info['id'];
-                        $refund = $this->coinpay->refundPayment($transaction_id, $amount * 10, $reason);
-                        $order->add_order_note(sprintf(__('استرداد مبلغ %s انجام شد.', WC_CPAL_TEXT_DOMAIN), wc_price($amount)));
-                        return true;
-                    } else {
-                        return new WP_Error('transaction_not_found', __('تراکنش مرتبط یافت نشد.', WC_CPAL_TEXT_DOMAIN));
-                    }
-                } catch (Exception $e) {
-                    return new WP_Error('refund_error', $e->getMessage());
+                if ($this->instructions) {
+                    echo wpautop(wptexturize($this->instructions));
                 }
             }
-            public function get_transaction_url($order) {
-                $transaction_id = $order->get_meta('_coinpay_authority');
-                if ($transaction_id) {
-                    $url = add_query_arg(array(
-                        'action' => 'cpal_transaction_info',
-                        'transaction_id' => $transaction_id,
-                        'order_id' => $order->get_id(),
-                    ), admin_url('admin-ajax.php'));
-                    return $url;
-                }
-                return '';
-            }
+
             public function email_instructions($order, $sent_to_admin, $plain_text = false) {
                 if ($order->get_payment_method() !== $this->id || $sent_to_admin) {
                     return;
@@ -394,72 +464,60 @@ function Load_CoinPay_Gateway() {
                     echo wpautop(wptexturize($this->instructions)) . PHP_EOL;
                 }
             }
-            public function thankyou_page() {
-                if ($this->instructions) {
-                    echo wpautop(wptexturize($this->instructions));
+
+            public function get_transaction_url($order) {
+                $transaction_id = $order->get_meta('_coinpay_transaction_id');
+                if ($transaction_id) {
+                    return add_query_arg(array(
+                        'action' => 'coinpay_transaction_info',
+                        'transaction_id' => $transaction_id,
+                        'order_id' => $order->get_id(),
+                    ), admin_url('admin-ajax.php'));
                 }
+                return '';
             }
-            public function add_sandbox_notice_to_admin_bar($wp_admin_bar) {
+
+            public function add_staging_notice_to_admin_bar($wp_admin_bar) {
                 if (!current_user_can('manage_options')) {
                     return;
                 }
                 $message = sprintf(
-                    __('درگاه کوین‌پی در حالت آزمایشی (Sandbox) فعال است. پرداخت‌های واقعی انجام نخواهند شد. برای تغییر این حالت، به تنظیمات درگاه <a href="%s">اینجا</a> مراجعه کنید.', WC_CPAL_TEXT_DOMAIN),
-                    admin_url('admin.php?page=wc-settings&tab=checkout&section=wc_cpal')
+                    /* translators: %s: link to the CoinPay settings page */
+                    __('CoinPay staging mode is active. No real payments will be processed. To change this, go to the gateway settings <a href="%s">here</a>.', WC_COINPAY_TEXT_DOMAIN),
+                    esc_url(admin_url('admin.php?page=wc-settings&tab=checkout&section=wc_coinpay'))
                 );
                 echo '<div class="notice notice-warning is-dismissible">';
-                echo '<p>' . $message . '</p>';
+                echo '<p>' . wp_kses_post($message) . '</p>';
                 echo '</div>';
             }
-            public function generate_trust_logo_html($key, $data) {
-                $field = wp_parse_args($data, array(
-                    'title' => '',
-                    'description' => '',
-                    'default' => '',
-                ));
-                ob_start();
-                ?>
-                <tr valign="top">
-                    <th scope="row" class="titledesc"><?php echo esc_html($field['title']); ?></th>
-                    <td class="forminp">
-                        <textarea readonly style="direction: ltr; white-space: pre-wrap; width: 100%; height: 100px;"><?php echo esc_textarea($field['default']); ?></textarea>
-                        <br/><?php echo wp_kses_post($field['description']); ?>
-                    </td>
-                </tr>
-                <?php
-                return ob_get_clean();
-            }
-            public function admin_notice_missing_merchantcode() {
-                $merchantcode = $this->get_option('merchantcode');
-                if (empty($merchantcode) && 'yes' === $this->get_option('enabled')) {
+
+            public function admin_notice_missing_api_key() {
+                if (empty($this->api_key) && 'yes' === $this->get_option('enabled')) {
                     echo '<div class="notice notice-error is-dismissible">';
-                    echo '<p>' . __('مرچنت کد درگاه کوین‌پی خالی است. لطفاً آن را در تنظیمات درگاه وارد نمایید.', WC_CPAL_TEXT_DOMAIN) . '</p>';
+                    echo '<p>' . esc_html__('The CoinPay API key is empty. Please set it in the gateway settings.', WC_COINPAY_TEXT_DOMAIN) . '</p>';
                     echo '</div>';
                 }
             }
-            public function admin_notice_missing_accesstoken() {
-                $accesstoken = $this->get_option('access_token');
-                if (empty($accesstoken) && 'yes' === $this->get_option('enabled')) {
-                }
-            }
-            private function sanitize_access_token($token) {
-                if (strpos($token, 'Bearer ') === 0) {
-                    return substr($token, 7);
-                }
-                return $token;
-            }
-            public function is_available() {
-                return true;
-            }
 
+            public function admin_notice_unsupported_currency() {
+                if ('yes' === $this->get_option('enabled') && !$this->is_store_currency_supported()) {
+                    echo '<div class="notice notice-error is-dismissible">';
+                    echo '<p>' . sprintf(
+                        /* translators: %s: the store's active currency code */
+                        esc_html__('CoinPay is enabled, but your store currency (%s) is not USD. CoinPay charges in US dollars and this plugin does not convert currencies, so payments will be blocked until the store currency is changed to USD.', WC_COINPAY_TEXT_DOMAIN),
+                        esc_html(get_woocommerce_currency())
+                    ) . '</p>';
+                    echo '</div>';
+                }
+            }
         }
     }
 }
 add_action('plugins_loaded', 'Load_CoinPay_Gateway', 11);
 
-add_action('wp_ajax_cpal_transaction_info', 'cpal_display_transaction_info');
-add_action('wp_ajax_nopriv_cpal_transaction_info', 'cpal_display_transaction_info');
-function cpal_display_transaction_info() {
+add_action('wp_ajax_coinpay_transaction_info', 'coinpay_display_transaction_info');
+add_action('wp_ajax_nopriv_coinpay_transaction_info', 'coinpay_display_transaction_info');
+function coinpay_display_transaction_info() {
     function gregorian_to_jalali($g_y, $g_m, $g_d) {
         $g_days_in_month = [31,28,31,30,31,30,31,31,30,31,30,31];
         $j_days_in_month = [31,31,31,31,31,31,30,30,30,30,30,29];
@@ -501,186 +559,170 @@ function cpal_display_transaction_info() {
     $transaction_id = isset($_GET['transaction_id']) ? sanitize_text_field($_GET['transaction_id']) : '';
     $order_id = isset($_GET['order_id']) ? intval($_GET['order_id']) : 0;
     if (!current_user_can('manage_woocommerce') || empty($transaction_id) || empty($order_id)) {
-        wp_die(__('شما دسترسی لازم برای مشاهده این اطلاعات را ندارید.', WC_CPAL_TEXT_DOMAIN));
+        wp_die(__('You do not have permission to view this information.', WC_COINPAY_TEXT_DOMAIN));
     }
     $order = wc_get_order($order_id);
     if (!$order) {
-        wp_die(__('سفارش پیدا نشد.', WC_CPAL_TEXT_DOMAIN));
+        wp_die(__('Order not found.', WC_COINPAY_TEXT_DOMAIN));
     }
-    $settings = get_option('woocommerce_WC_CPal_settings');
-    $merchantCode = isset($settings['merchantcode']) ? $settings['merchantcode'] : '';
-    $sandbox = (isset($settings['sandbox']) && $settings['sandbox'] === 'yes');
-    $accessToken = isset($settings['access_token']) ? $settings['access_token'] : '';
-    if (empty($accessToken)) {
-        echo '<p style="color:red; text-align:center;">' . __('برای استفاده از این سرویس باید توکن دسترسی خود را در تنظیمات درگاه کوین پی وارد نمایید.', WC_CPAL_TEXT_DOMAIN) . '</p>';
+    $settings = get_option('woocommerce_WC_COINPAY_settings');
+    $api_key = isset($settings['api_key']) ? $settings['api_key'] : '';
+    $staging = (isset($settings['staging']) && $settings['staging'] === 'yes');
+    if (empty($api_key)) {
+        echo '<p style="color:red; text-align:center;">' . esc_html__('You must set your CoinPay API key in the gateway settings to use this feature.', WC_COINPAY_TEXT_DOMAIN) . '</p>';
         exit;
     }
-    $coinpay = new CoinpayHelperClass($merchantCode, $sandbox, $accessToken);
+    $coinpay = new CoinPay_Api_Client($api_key, $staging);
     try {
-        $authority = $order->get_meta('_coinpay_authority');
-        if (empty($authority)) {
-            wp_die(__('کد آتوریتی برای این سفارش یافت نشد.', WC_CPAL_TEXT_DOMAIN));
+        $stored_transaction_id = $order->get_meta('_coinpay_transaction_id');
+        if (empty($stored_transaction_id)) {
+            wp_die(__('No CoinPay transaction was found for this order.', WC_COINPAY_TEXT_DOMAIN));
         }
-        $transactions = $coinpay->getTransactions($authority);
-        if ($transactions) {
-            $transaction_info = $transactions[0];
-            echo '<style>
-                .transaction-container {
-                    direction: rtl;
-                    font-family: Tahoma, Arial, sans-serif;
-                    margin: 20px auto;
-                    max-width: 800px;
-                    padding: 20px;
-                    background-color: #f9f9f9;
-                    box-shadow: 0 0 10px rgba(0,0,0,0.1);
-                    border-radius: 8px;
-                }
-                .transaction-title {
-                    text-align: center;
-                    margin-bottom: 20px;
-                    color: #333;
-                    font-size: 24px;
-                    border-bottom: 2px solid #ddd;
-                    padding-bottom: 10px;
-                }
-                .transaction-table {
-                    width: 100%;
-                    border-collapse: collapse;
-                }
-                .transaction-table th, .transaction-table td {
-                    padding: 12px;
-                    border: 1px solid #ddd;
-                    text-align: right;
-                }
-                .transaction-table th {
-                    background-color: #f2f2f2;
-                    width: 30%;
-                    font-weight: bold;
-                }
-                .transaction-table tr:nth-child(even) td {
-                    background-color: #f5f5f5;
-                }
-                </style>';
-            echo '<div class="transaction-container">';
-            echo '<h2 class="transaction-title">' . __('اطلاعات تراکنش', WC_CPAL_TEXT_DOMAIN) . '</h2>';
-            echo '<table class="transaction-table">';
-            function render_row($title, $value) {
-                echo '<tr>';
-                echo '<th>' . $title . '</th>';
-                echo '<td>' . $value . '</td>';
-                echo '</tr>';
+        $status = $coinpay->check_status($stored_transaction_id);
+        echo '<style>
+            .transaction-container {
+                font-family: Tahoma, Arial, sans-serif;
+                margin: 20px auto;
+                max-width: 800px;
+                padding: 20px;
+                background-color: #f9f9f9;
+                box-shadow: 0 0 10px rgba(0,0,0,0.1);
+                border-radius: 8px;
             }
-            render_row(__('شناسه پیگیری', WC_CPAL_TEXT_DOMAIN), esc_html($transaction_info['id']));
-            render_row(__('کد مرجع', WC_CPAL_TEXT_DOMAIN), esc_html($transaction_info['reference_id'] ?? '-'));
-            render_row(__('کد آتوریتی', WC_CPAL_TEXT_DOMAIN), esc_html($transaction_info['authority'] ?? '-'));
-            render_row(__('وضعیت تراکنش', WC_CPAL_TEXT_DOMAIN), esc_html($transaction_info['status']));
-            render_row(__('مبلغ', WC_CPAL_TEXT_DOMAIN), esc_html(number_format($transaction_info['amount']) . ' ریال'));
-            render_row(__('کارمزد', WC_CPAL_TEXT_DOMAIN), esc_html(number_format($transaction_info['fee']) . ' ریال'));
-            render_row(__('توضیحات', WC_CPAL_TEXT_DOMAIN), esc_html($transaction_info['description']));
-            $shamsi_date_created = !empty($transaction_info['created_at']) ? format_jalali_date($transaction_info['created_at']) : '-';
-            render_row(__('تاریخ ایجاد', WC_CPAL_TEXT_DOMAIN), esc_html($shamsi_date_created));
-            $shamsi_date_reconciled = !empty($transaction_info['reconciled_at']) ? format_jalali_date($transaction_info['reconciled_at']) : '-';
-            render_row(__('تاریخ تسویه', WC_CPAL_TEXT_DOMAIN), esc_html($shamsi_date_reconciled));
-            $session_tries = $transaction_info['session_tries'];
-            if (!empty($session_tries)) {
-                $first_try = $session_tries[0];
-                $card_pan = isset($first_try['card_pan']) ? $first_try['card_pan'] : '-';
-                $rrn = isset($first_try['rrn']) ? $first_try['rrn'] : '-';
-                $payer_ip = isset($first_try['payer_ip']) ? $first_try['payer_ip'] : '-';
-            } else {
-                $card_pan = '-';
-                $rrn = '-';
-                $payer_ip = '-';
+            .transaction-title {
+                text-align: center;
+                margin-bottom: 20px;
+                color: #333;
+                font-size: 24px;
+                border-bottom: 2px solid #ddd;
+                padding-bottom: 10px;
             }
-            render_row(__('شماره کارت', WC_CPAL_TEXT_DOMAIN), esc_html($card_pan));
-            render_row(__('RRN', WC_CPAL_TEXT_DOMAIN), esc_html($rrn));
-            render_row(__('آیپی پرداخت کننده', WC_CPAL_TEXT_DOMAIN), esc_html($payer_ip));
-            echo '</table>';
-            echo '</div>';
-        } else {
-            echo '<p>' . __('اطلاعاتی برای این تراکنش یافت نشد.', WC_CPAL_TEXT_DOMAIN) . '</p>';
+            .transaction-table {
+                width: 100%;
+                border-collapse: collapse;
+            }
+            .transaction-table th, .transaction-table td {
+                padding: 12px;
+                border: 1px solid #ddd;
+                text-align: left;
+            }
+            .transaction-table th {
+                background-color: #f2f2f2;
+                width: 30%;
+                font-weight: bold;
+            }
+            .transaction-table tr:nth-child(even) td {
+                background-color: #f5f5f5;
+            }
+            </style>';
+        echo '<div class="transaction-container">';
+        echo '<h2 class="transaction-title">' . esc_html__('Transaction Information', WC_COINPAY_TEXT_DOMAIN) . '</h2>';
+        echo '<table class="transaction-table">';
+        function render_row($title, $value) {
+            echo '<tr>';
+            echo '<th>' . $title . '</th>';
+            echo '<td>' . $value . '</td>';
+            echo '</tr>';
         }
+        render_row(__('Transaction ID', WC_COINPAY_TEXT_DOMAIN), esc_html($status['transaction_id']));
+        render_row(__('Status', WC_COINPAY_TEXT_DOMAIN), esc_html($status['status']));
+        render_row(__('Amount (USD)', WC_COINPAY_TEXT_DOMAIN), esc_html($status['amount']));
+        render_row(__('Network', WC_COINPAY_TEXT_DOMAIN), esc_html($status['network'] ?: '-'));
+        render_row(__('Transaction Hash', WC_COINPAY_TEXT_DOMAIN), esc_html($status['transaction_hash'] ?: '-'));
+        render_row(__('Reason', WC_COINPAY_TEXT_DOMAIN), esc_html($status['reason'] ?: '-'));
+        $order_date = $order->get_date_created();
+        if ($order_date) {
+            render_row(__('Order Created (Jalali)', WC_COINPAY_TEXT_DOMAIN), esc_html(format_jalali_date($order_date->date('Y-m-d H:i:s'))));
+        }
+        echo '</table>';
+        echo '</div>';
     } catch (Exception $e) {
-        echo '<p>' . __('خطا در دریافت اطلاعات تراکنش: ', WC_CPAL_TEXT_DOMAIN) . esc_html($e->getMessage()) . '</p>';
+        echo '<p>' . esc_html__('Error retrieving transaction information: ', WC_COINPAY_TEXT_DOMAIN) . esc_html($e->getMessage()) . '</p>';
     }
     exit;
 }
 
-add_action('wp_ajax_cpal_manual_verify', 'cpal_manual_verify_transaction');
-function cpal_manual_verify_transaction() {
+add_action('wp_ajax_coinpay_manual_verify', 'coinpay_manual_verify_transaction');
+function coinpay_manual_verify_transaction() {
     if (!current_user_can('manage_woocommerce')) {
-        wp_die(__('شما دسترسی لازم برای انجام این عملیات را ندارید.', WC_CPAL_TEXT_DOMAIN));
+        wp_die(__('You do not have permission to perform this action.', WC_COINPAY_TEXT_DOMAIN));
     }
     $order_id = isset($_POST['order_id']) ? intval($_POST['order_id']) : 0;
     if (!$order_id) {
-        wp_die(__('سفارش یافت نشد.', WC_CPAL_TEXT_DOMAIN));
+        wp_die(__('Order not found.', WC_COINPAY_TEXT_DOMAIN));
     }
     $order = wc_get_order($order_id);
     if (!$order) {
-        wp_die(__('سفارش یافت نشد.', WC_CPAL_TEXT_DOMAIN));
+        wp_die(__('Order not found.', WC_COINPAY_TEXT_DOMAIN));
     }
-    $settings = get_option('woocommerce_WC_CPal_settings');
-    $merchantCode = isset($settings['merchantcode']) ? $settings['merchantcode'] : '';
-    $sandbox = (isset($settings['sandbox']) && $settings['sandbox'] === 'yes');
-    $accessToken = isset($settings['access_token']) ? $settings['access_token'] : '';
-    $coinpay = new CoinpayHelperClass($merchantCode, $sandbox, $accessToken);
-    $authority = $order->get_meta('_coinpay_authority');
-    if (empty($authority)) {
-        wp_die(__('کد آتوریتی برای این سفارش یافت نشد.', WC_CPAL_TEXT_DOMAIN));
+    $settings = get_option('woocommerce_WC_COINPAY_settings');
+    $api_key = isset($settings['api_key']) ? $settings['api_key'] : '';
+    $staging = (isset($settings['staging']) && $settings['staging'] === 'yes');
+    if (empty($api_key)) {
+        echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__('You must set your CoinPay API key in the gateway settings to use this feature.', WC_COINPAY_TEXT_DOMAIN) . '</p></div>';
+        wp_die();
     }
-    $amount = intval($order->get_total());
-    $currency = strtolower($order->get_currency());
-    if ($currency === 'irht') {
-        $amount *= 10000;
-    } elseif ($currency === 'irhr') {
-        $amount *= 1000;
-    } elseif ($currency === 'irt') {
-        $amount *= 10;
+    $coinpay = new CoinPay_Api_Client($api_key, $staging);
+    $transaction_id = $order->get_meta('_coinpay_transaction_id');
+    if (empty($transaction_id)) {
+        wp_die(__('No CoinPay transaction was found for this order.', WC_COINPAY_TEXT_DOMAIN));
     }
     try {
-        $response = $coinpay->verifyPayment($authority, $amount);
-        if ($response['code'] == 100) {
-            $transaction_id = $response['ref_id'];
+        $status = $coinpay->check_status($transaction_id);
+        if ('completed' === $status['status']) {
             if (!$order->is_paid()) {
-                $order->payment_complete($transaction_id);
+                $order->payment_complete($status['transaction_id']);
             }
-            $order->add_order_note(sprintf(__('پرداخت با موفقیت انجام شد. کد رهگیری: %s', WC_CPAL_TEXT_DOMAIN), $transaction_id));
-            $message = sprintf(__('پرداخت با موفقیت انجام شد. کد رهگیری: %s', WC_CPAL_TEXT_DOMAIN), $transaction_id);
-            echo '<div class="notice notice-success is-dismissible"><p>' . $message . '</p></div>';
-        } elseif ($response['code'] == 101) {
-            $message = __('تراکنش قبلا وریفای شده است.', WC_CPAL_TEXT_DOMAIN);
-            echo '<div class="notice notice-info is-dismissible"><p>' . $message . '</p></div>';
+            $order->add_order_note(sprintf(
+                /* translators: %s: CoinPay transaction id */
+                __('Payment confirmed via manual check. Transaction ID: %s', WC_COINPAY_TEXT_DOMAIN),
+                $status['transaction_id']
+            ));
+            $message = sprintf(
+                /* translators: %s: CoinPay transaction id */
+                __('Payment confirmed. Transaction ID: %s', WC_COINPAY_TEXT_DOMAIN),
+                $status['transaction_id']
+            );
+            echo '<div class="notice notice-success is-dismissible"><p>' . esc_html($message) . '</p></div>';
+        } elseif ('pending' === $status['status']) {
+            echo '<div class="notice notice-info is-dismissible"><p>' . esc_html__('The transaction is still pending confirmation.', WC_COINPAY_TEXT_DOMAIN) . '</p></div>';
         } else {
-            throw new Exception('تراکنش ناموفق بود.');
+            $message = sprintf(
+                /* translators: 1: status value, 2: failure reason */
+                __('Transaction status: %1$s. Reason: %2$s', WC_COINPAY_TEXT_DOMAIN),
+                $status['status'],
+                $status['reason'] ?: '-'
+            );
+            echo '<div class="notice notice-warning is-dismissible"><p>' . esc_html($message) . '</p></div>';
         }
     } catch (Exception $e) {
-        echo '<div class="notice notice-error is-dismissible"><p>' . __('خطا: ', WC_CPAL_TEXT_DOMAIN) . esc_html($e->getMessage()) . '</p></div>';
+        echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__('Error: ', WC_COINPAY_TEXT_DOMAIN) . esc_html($e->getMessage()) . '</p></div>';
     }
     wp_die();
 }
 
-add_action('woocommerce_admin_order_data_after_order_details', 'cpal_manual_verify_button');
-function cpal_manual_verify_button($order) {
-    if ($order->get_payment_method() !== 'WC_CPal') {
+add_action('woocommerce_admin_order_data_after_order_details', 'coinpay_manual_verify_button');
+function coinpay_manual_verify_button($order) {
+    if ($order->get_payment_method() !== 'WC_COINPAY') {
         return;
     }
     $order_id = $order->get_id();
     ?>
     <p style="margin-top:20px;">
-        <a href="#" id="cpal-manual-verify-btn" class="button button-primary" style="margin-top:20px;">
-            <?php _e('اعتبارسنجی مجدد تراکنش', WC_CPAL_TEXT_DOMAIN); ?>
+        <a href="#" id="coinpay-manual-verify-btn" class="button button-primary" style="margin-top:20px;">
+            <?php esc_html_e('Re-check Transaction Status', WC_COINPAY_TEXT_DOMAIN); ?>
         </a>
     </p>
-    <div id="cpal-manual-verify-result"></div>
+    <div id="coinpay-manual-verify-result"></div>
     <script type="text/javascript">
         jQuery(document).ready(function($) {
-            $('#cpal-manual-verify-btn').on('click', function(e) {
+            $('#coinpay-manual-verify-btn').on('click', function(e) {
                 e.preventDefault();
                 var btn = $(this);
                 btn.prop('disabled', true);
-                $('#cpal-manual-verify-result').html('<div class="notice notice-info is-dismissible"><p><?php echo esc_js(__('در حال بررسی تراکنش...', WC_CPAL_TEXT_DOMAIN)); ?></p></div>');
-                $.post(ajaxurl, { action: 'cpal_manual_verify', order_id: <?php echo intval($order_id); ?> }, function(response) {
-                    $('#cpal-manual-verify-result').html(response);
+                $('#coinpay-manual-verify-result').html('<div class="notice notice-info is-dismissible"><p><?php echo esc_js(__('Checking transaction...', WC_COINPAY_TEXT_DOMAIN)); ?></p></div>');
+                $.post(ajaxurl, { action: 'coinpay_manual_verify', order_id: <?php echo intval($order_id); ?> }, function(response) {
+                    $('#coinpay-manual-verify-result').html(response);
                     btn.prop('disabled', false);
                 });
             });
@@ -688,4 +730,3 @@ function cpal_manual_verify_button($order) {
     </script>
     <?php
 }
-?>

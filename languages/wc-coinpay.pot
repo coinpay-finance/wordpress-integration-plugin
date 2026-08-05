@@ -1,0 +1,216 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: CoinPay Payment Gateway for WooCommerce 1.0.0\n"
+"Report-Msgid-Bugs-To: https://coinpay.finance\n"
+"POT-Creation-Date: 2026-08-05T00:00:00+00:00\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Domain: wc-coinpay\n"
+
+msgid "CoinPay"
+msgstr ""
+
+msgid "Accept cryptocurrency payments through CoinPay."
+msgstr ""
+
+msgid "Pay with CoinPay"
+msgstr ""
+
+msgid "Basic Settings"
+msgstr ""
+
+msgid "Enable/Disable"
+msgstr ""
+
+msgid "Enable CoinPay"
+msgstr ""
+
+msgid "Check this box to enable the CoinPay payment gateway."
+msgstr ""
+
+msgid "Title"
+msgstr ""
+
+msgid "The title customers see for this payment method during checkout."
+msgstr ""
+
+msgid "Description"
+msgstr ""
+
+msgid "The description customers see for this payment method during checkout."
+msgstr ""
+
+msgid "Pay securely with cryptocurrency via CoinPay."
+msgstr ""
+
+msgid "CoinPay Account Settings"
+msgstr ""
+
+msgid "API Key"
+msgstr ""
+
+msgid "Your CoinPay merchant API key, sent as-is in the Authorization header (no \"Bearer\" prefix needed)."
+msgstr ""
+
+msgid "Staging Mode"
+msgstr ""
+
+msgid "Use the CoinPay staging environment"
+msgstr ""
+
+msgid "Use CoinPay's staging API instead of production. Use this for testing only; no real crypto payments are processed."
+msgstr ""
+
+msgid "Webhook Settings"
+msgstr ""
+
+#. translators: %s: webhook URL to configure in the CoinPay dashboard
+msgid "CoinPay confirms payments asynchronously (blockchain confirmations are not instant). Configure the following URL as your webhook endpoint in the CoinPay dashboard so orders are marked paid automatically: %s"
+msgstr ""
+
+msgid "Webhook Secret"
+msgstr ""
+
+msgid "The signing secret shown in your CoinPay dashboard for this webhook endpoint. Used to verify that incoming webhook requests really came from CoinPay."
+msgstr ""
+
+msgid "Payment Messages"
+msgstr ""
+
+msgid "Success Message"
+msgstr ""
+
+msgid "Message shown to the customer once payment is confirmed. You can use the {transaction_id} placeholder."
+msgstr ""
+
+msgid "Thank you. Your order has been paid successfully."
+msgstr ""
+
+msgid "Failure Message"
+msgstr ""
+
+msgid "Message shown to the customer if payment fails. You can use the {fault} placeholder."
+msgstr ""
+
+msgid "Your payment was not successful. Please try again or contact the site administrator."
+msgstr ""
+
+msgid "Instructions"
+msgstr ""
+
+msgid "Instructions shown to the customer on the order-received page and in the order email after checkout."
+msgstr ""
+
+msgid "CoinPay Payment Gateway"
+msgstr ""
+
+msgid "Settings for the CoinPay payment gateway."
+msgstr ""
+
+msgid "Order not found."
+msgstr ""
+
+#. translators: %s: the store's active currency code
+msgid "CoinPay cannot process this payment: the store currency (%s) is not USD, and this plugin does not perform currency conversion. Please contact the site administrator."
+msgstr ""
+
+#. translators: %s: order number
+msgid "Order #%s"
+msgstr ""
+
+#. translators: %s: CoinPay transaction id
+msgid "Customer was redirected to CoinPay. Transaction ID: %s"
+msgstr ""
+
+msgid "Error connecting to CoinPay: "
+msgstr ""
+
+#. translators: %s: CoinPay transaction id
+msgid "Payment confirmed via CoinPay webhook. Transaction ID: %s"
+msgstr ""
+
+#. translators: %s: failure reason from CoinPay
+msgid "CoinPay reported this payment as failed. Reason: %s"
+msgstr ""
+
+#. translators: 1: webhook status value, 2: CoinPay transaction id
+msgid "CoinPay webhook received with status \"%1$s\" for transaction %2$s."
+msgstr ""
+
+msgid "Your payment has been sent to CoinPay and is awaiting blockchain confirmation. Your order status will update automatically once it confirms - this can take a few minutes depending on network conditions. There is no need to submit payment again."
+msgstr ""
+
+#. translators: %s: link to the CoinPay settings page
+msgid "CoinPay staging mode is active. No real payments will be processed. To change this, go to the gateway settings <a href=\"%s\">here</a>."
+msgstr ""
+
+msgid "The CoinPay API key is empty. Please set it in the gateway settings."
+msgstr ""
+
+#. translators: %s: the store's active currency code
+msgid "CoinPay is enabled, but your store currency (%s) is not USD. CoinPay charges in US dollars and this plugin does not convert currencies, so payments will be blocked until the store currency is changed to USD."
+msgstr ""
+
+msgid "You do not have permission to view this information."
+msgstr ""
+
+msgid "You must set your CoinPay API key in the gateway settings to use this feature."
+msgstr ""
+
+msgid "No CoinPay transaction was found for this order."
+msgstr ""
+
+msgid "Transaction Information"
+msgstr ""
+
+msgid "Transaction ID"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Amount (USD)"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Transaction Hash"
+msgstr ""
+
+msgid "Reason"
+msgstr ""
+
+msgid "Order Created (Jalali)"
+msgstr ""
+
+msgid "Error retrieving transaction information: "
+msgstr ""
+
+msgid "You do not have permission to perform this action."
+msgstr ""
+
+#. translators: %s: CoinPay transaction id
+msgid "Payment confirmed via manual check. Transaction ID: %s"
+msgstr ""
+
+#. translators: %s: CoinPay transaction id
+msgid "Payment confirmed. Transaction ID: %s"
+msgstr ""
+
+msgid "The transaction is still pending confirmation."
+msgstr ""
+
+#. translators: 1: status value, 2: failure reason
+msgid "Transaction status: %1$s. Reason: %2$s"
+msgstr ""
+
+msgid "Error: "
+msgstr ""
+
+msgid "Re-check Transaction Status"
+msgstr ""
+
+msgid "Checking transaction..."
+msgstr ""

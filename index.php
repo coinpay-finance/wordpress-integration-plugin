@@ -1,12 +1,12 @@
 <?php
 /*
-Plugin Name: افزونه پرداخت امن کوین‌پی برای ووکامرس
-Version: 0.1.0
-Description: افزونه درگاه پرداخت امن کوین‌پی برای فروشگاه ساز ووکامرس
-Plugin URI: https://zarinpal.com
-Author: AliMoeini
-Author URI: http://www.zarinpal.com/
-Text Domain: wc-zpal
+Plugin Name: CoinPay Payment Gateway for WooCommerce
+Version: 1.0.0
+Description: Accept cryptocurrency payments through CoinPay in your WooCommerce store.
+Plugin URI: https://coinpay.finance
+Author: CoinPay
+Author URI: https://coinpay.finance
+Text Domain: wc-coinpay
 Domain Path: /languages
 WC requires at least: 3.0
 WC tested up to: 9.4.1
