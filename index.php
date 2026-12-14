@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: CoinPay Payment Gateway for WooCommerce
-Version: 1.0.0
+Version: 1.1.0
 Description: Accept cryptocurrency payments through CoinPay in your WooCommerce store.
 Plugin URI: https://coinpay.finance
 Author: CoinPay

@@ -86,7 +86,7 @@ function Load_CoinPay_Gateway() {
                 $this->instructions = $this->get_option('instructions');
                 $this->order_button_text = __('Pay with CoinPay', WC_COINPAY_TEXT_DOMAIN);
 
-                $this->api_client = new CoinPay_Api_Client($this->api_key, $this->staging);
+                $this->api_client = new CoinPay_Api_Client($this->api_key, $this->staging, $this->get_option('api_base_url'));
 
                 add_action('woocommerce_update_options_payment_gateways_' . $this->id, array($this, 'process_admin_options'));
                 add_action('woocommerce_receipt_' . $this->id, array($this, 'Send_to_CoinPay_Gateway'));
@@ -143,16 +143,23 @@ function Load_CoinPay_Gateway() {
                         'api_key' => array(
                             'title' => __('API Key', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'password',
-                            'description' => __('Your CoinPay merchant API key, sent as-is in the Authorization header (no "Bearer" prefix needed).', WC_COINPAY_TEXT_DOMAIN),
+                            'description' => __('Your CoinPay store API key. The server sends it as a Bearer token.', WC_COINPAY_TEXT_DOMAIN),
                             'default' => '',
                             'desc_tip' => true,
                         ),
                         'staging' => array(
                             'title' => __('Staging Mode', WC_COINPAY_TEXT_DOMAIN),
                             'type' => 'checkbox',
-                            'label' => __('Use the CoinPay staging environment', WC_COINPAY_TEXT_DOMAIN),
-                            'description' => __('Use CoinPay\'s staging API instead of production. Use this for testing only; no real crypto payments are processed.', WC_COINPAY_TEXT_DOMAIN),
+                            'label' => __('Use a test API origin', WC_COINPAY_TEXT_DOMAIN),
+                            'description' => __('Staging mode requires an explicit HTTPS API origin below.', WC_COINPAY_TEXT_DOMAIN),
                             'default' => 'no',
+                            'desc_tip' => true,
+                        ),
+                        'api_base_url' => array(
+                            'title' => __('Staging API origin', WC_COINPAY_TEXT_DOMAIN),
+                            'type' => 'text',
+                            'description' => __('Required only in staging mode. Enter the HTTPS origin supplied for your test environment.', WC_COINPAY_TEXT_DOMAIN),
+                            'default' => '',
                             'desc_tip' => true,
                         ),
                         'webhook_config' => array(
@@ -276,9 +283,9 @@ function Load_CoinPay_Gateway() {
                     exit;
                 }
 
-                $amount = round((float) $order->get_total(), 2);
+                $amount = (string) $order->get_total();
                 $redirect_url = $order->get_checkout_order_received_url();
-                $client_ref_id = $order_id . '-' . $order->get_order_key();
+                $client_ref_id = 'wc-' . $order_id;
                 $description = sprintf(
                     /* translators: %s: order number */
                     __('Order #%s', WC_COINPAY_TEXT_DOMAIN),
@@ -286,18 +293,35 @@ function Load_CoinPay_Gateway() {
                 );
                 $name = trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name());
                 $payer_identity = $order->get_billing_email();
-                if (empty($payer_identity)) {
-                    $payer_identity = $order->get_billing_phone();
-                }
+                $payer_ref = $order->get_customer_id() ? 'wc-user-' . $order->get_customer_id() : '';
 
                 try {
+                    $attempt = max(1, (int) $order->get_meta('_coinpay_attempt'));
+                    $existing_id = $order->get_meta('_coinpay_transaction_id');
+                    if ($existing_id) {
+                        $existing = $this->api_client->check_status($existing_id);
+                        if ($existing['status'] !== 'expired') {
+                            if (!empty($existing['checkout_url']) && !in_array($existing['status'], array('confirmed', 'overpaid'), true)) {
+                                wp_redirect($existing['checkout_url']);
+                                exit;
+                            }
+                            wp_redirect($redirect_url);
+                            exit;
+                        }
+                        $attempt++;
+                    }
+                    $order->update_meta_data('_coinpay_attempt', $attempt);
+                    $order->save();
                     $payment = $this->api_client->create_payment(
                         $amount,
                         $redirect_url,
                         $client_ref_id,
                         $payer_identity,
                         $name,
-                        $description
+                        $description,
+                        '',
+                        $payer_ref,
+                        'woocommerce-' . $order_id . '-' . $attempt
                     );
 
                     $order->update_meta_data('_coinpay_transaction_id', $payment['transaction_id']);
@@ -346,19 +370,9 @@ function Load_CoinPay_Gateway() {
             public function handle_webhook(WP_REST_Request $request) {
                 $raw_body = $request->get_body();
 
-                $signature = $request->get_header('x-coinpay-signature');
-                $timestamp = $request->get_header('x-coinpay-timestamp');
-                $delivery_id = $request->get_header('x-coinpay-delivery');
-                $legacy_secret = $request->get_header('secret');
-
-                $authenticated = false;
-                if (!empty($signature)) {
-                    $authenticated = CoinPay_Webhook_Verifier::verify($raw_body, $timestamp, $delivery_id, $this->webhook_secret, $signature);
-                } elseif (!empty($legacy_secret)) {
-                    $authenticated = CoinPay_Webhook_Verifier::verify_legacy($this->webhook_secret, $legacy_secret);
-                }
-
-                if (!$authenticated) {
+                $signature = $request->get_header('coinpay-signature');
+                $delivery_id = $request->get_header('coinpay-delivery');
+                if (!CoinPay_Webhook_Verifier::verify($raw_body, $delivery_id, $this->webhook_secret, $signature)) {
                     return new WP_REST_Response(array(
                         'status' => 'error',
                         'message' => 'Invalid or missing webhook signature.',
@@ -373,15 +387,21 @@ function Load_CoinPay_Gateway() {
                     ), 400);
                 }
 
-                $transaction_id = isset($payload['transaction_id']) ? sanitize_text_field((string) $payload['transaction_id']) : '';
-                $status = isset($payload['status']) ? sanitize_text_field((string) $payload['status']) : '';
-                $reason = isset($payload['reason']) ? sanitize_text_field((string) $payload['reason']) : '';
-                $transaction_hash = isset($payload['transaction_hash']) ? sanitize_text_field((string) $payload['transaction_hash']) : '';
+                $data = isset($payload['data']) && is_array($payload['data']) ? $payload['data'] : array();
+                $transaction_id = isset($data['id']) ? sanitize_text_field((string) $data['id']) : '';
+                $status = isset($data['status']) ? sanitize_text_field((string) $data['status']) : '';
+                $event_type = isset($payload['type']) ? sanitize_text_field((string) $payload['type']) : '';
+                $order_ref = isset($data['order_id']) ? sanitize_text_field((string) $data['order_id']) : '';
 
-                if (empty($transaction_id)) {
+                try {
+                    $event_time = isset($payload['created_at']) ? (new DateTimeImmutable($payload['created_at']))->format('U.u') : '';
+                } catch (Exception $e) {
+                    $event_time = '';
+                }
+                if (empty($transaction_id) || $event_type !== 'invoice.' . $status || $event_time === '') {
                     return new WP_REST_Response(array(
                         'status' => 'error',
-                        'message' => 'Missing transaction_id.',
+                        'message' => 'Invalid invoice event.',
                     ), 400);
                 }
 
@@ -392,13 +412,21 @@ function Load_CoinPay_Gateway() {
                         'message' => 'No order found for this transaction_id.',
                     ), 404);
                 }
+                if ($order_ref !== 'wc-' . $order->get_id()) {
+                    return new WP_REST_Response(array('status' => 'error', 'message' => 'Order reference mismatch.'), 409);
+                }
+                $delivery_key = '_coinpay_delivery_' . substr(hash('sha256', $delivery_id), 0, 32);
+                if ($order->get_meta($delivery_key)) {
+                    return new WP_REST_Response(array('status' => 'ok'), 200);
+                }
+                $last_event_time = (string) $order->get_meta('_coinpay_last_event_time');
+                if ($last_event_time !== '' && strcmp($event_time, $last_event_time) < 0) {
+                    return new WP_REST_Response(array('status' => 'ok'), 200);
+                }
 
-                if ('completed' === $status) {
+                if ('confirmed' === $status || 'overpaid' === $status) {
                     if (!$order->is_paid()) {
                         $order->payment_complete($transaction_id);
-                        if (!empty($transaction_hash)) {
-                            $order->update_meta_data('_coinpay_transaction_hash', $transaction_hash);
-                        }
                         $order->add_order_note(sprintf(
                             /* translators: %s: CoinPay transaction id */
                             __('Payment confirmed via CoinPay webhook. Transaction ID: %s', WC_COINPAY_TEXT_DOMAIN),
@@ -406,14 +434,12 @@ function Load_CoinPay_Gateway() {
                         ));
                         $order->save();
                     }
-                } elseif ('failed' === $status) {
+                } elseif ('expired' === $status) {
                     if (!$order->is_paid()) {
-                        $order->update_status('failed', sprintf(
-                            /* translators: %s: failure reason from CoinPay */
-                            __('CoinPay reported this payment as failed. Reason: %s', WC_COINPAY_TEXT_DOMAIN),
-                            $reason
-                        ));
+                        $order->update_status('failed');
                     }
+                } elseif ('pending' === $status && $order->is_paid()) {
+                    $order->update_status('on-hold', __('CoinPay payment confirmation was reversed after a chain reorganisation.', WC_COINPAY_TEXT_DOMAIN));
                 } else {
                     $order->add_order_note(sprintf(
                         /* translators: 1: webhook status value, 2: CoinPay transaction id */
@@ -422,6 +448,10 @@ function Load_CoinPay_Gateway() {
                         $transaction_id
                     ));
                 }
+
+                $order->update_meta_data($delivery_key, '1');
+                $order->update_meta_data('_coinpay_last_event_time', $event_time);
+                $order->save();
 
                 return new WP_REST_Response(array('status' => 'ok'), 200);
             }
@@ -472,6 +502,7 @@ function Load_CoinPay_Gateway() {
                         'action' => 'coinpay_transaction_info',
                         'transaction_id' => $transaction_id,
                         'order_id' => $order->get_id(),
+                        '_wpnonce' => wp_create_nonce('coinpay_info_' . $order->get_id()),
                     ), admin_url('admin-ajax.php'));
                 }
                 return '';
@@ -516,7 +547,6 @@ function Load_CoinPay_Gateway() {
 add_action('plugins_loaded', 'Load_CoinPay_Gateway', 11);
 
 add_action('wp_ajax_coinpay_transaction_info', 'coinpay_display_transaction_info');
-add_action('wp_ajax_nopriv_coinpay_transaction_info', 'coinpay_display_transaction_info');
 function coinpay_display_transaction_info() {
     function gregorian_to_jalali($g_y, $g_m, $g_d) {
         $g_days_in_month = [31,28,31,30,31,30,31,31,30,31,30,31];
@@ -561,6 +591,9 @@ function coinpay_display_transaction_info() {
     if (!current_user_can('manage_woocommerce') || empty($transaction_id) || empty($order_id)) {
         wp_die(__('You do not have permission to view this information.', WC_COINPAY_TEXT_DOMAIN));
     }
+    if (!isset($_GET['_wpnonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_GET['_wpnonce'])), 'coinpay_info_' . $order_id)) {
+        wp_die(__('You do not have permission to view this information.', WC_COINPAY_TEXT_DOMAIN));
+    }
     $order = wc_get_order($order_id);
     if (!$order) {
         wp_die(__('Order not found.', WC_COINPAY_TEXT_DOMAIN));
@@ -572,7 +605,7 @@ function coinpay_display_transaction_info() {
         echo '<p style="color:red; text-align:center;">' . esc_html__('You must set your CoinPay API key in the gateway settings to use this feature.', WC_COINPAY_TEXT_DOMAIN) . '</p>';
         exit;
     }
-    $coinpay = new CoinPay_Api_Client($api_key, $staging);
+    $coinpay = new CoinPay_Api_Client($api_key, $staging, isset($settings['api_base_url']) ? $settings['api_base_url'] : '');
     try {
         $stored_transaction_id = $order->get_meta('_coinpay_transaction_id');
         if (empty($stored_transaction_id)) {
@@ -651,6 +684,7 @@ function coinpay_manual_verify_transaction() {
     if (!$order_id) {
         wp_die(__('Order not found.', WC_COINPAY_TEXT_DOMAIN));
     }
+    check_ajax_referer('coinpay_verify_' . $order_id);
     $order = wc_get_order($order_id);
     if (!$order) {
         wp_die(__('Order not found.', WC_COINPAY_TEXT_DOMAIN));
@@ -662,14 +696,14 @@ function coinpay_manual_verify_transaction() {
         echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__('You must set your CoinPay API key in the gateway settings to use this feature.', WC_COINPAY_TEXT_DOMAIN) . '</p></div>';
         wp_die();
     }
-    $coinpay = new CoinPay_Api_Client($api_key, $staging);
+    $coinpay = new CoinPay_Api_Client($api_key, $staging, isset($settings['api_base_url']) ? $settings['api_base_url'] : '');
     $transaction_id = $order->get_meta('_coinpay_transaction_id');
     if (empty($transaction_id)) {
         wp_die(__('No CoinPay transaction was found for this order.', WC_COINPAY_TEXT_DOMAIN));
     }
     try {
         $status = $coinpay->check_status($transaction_id);
-        if ('completed' === $status['status']) {
+        if ('confirmed' === $status['status'] || 'overpaid' === $status['status']) {
             if (!$order->is_paid()) {
                 $order->payment_complete($status['transaction_id']);
             }
@@ -721,7 +755,7 @@ function coinpay_manual_verify_button($order) {
                 var btn = $(this);
                 btn.prop('disabled', true);
                 $('#coinpay-manual-verify-result').html('<div class="notice notice-info is-dismissible"><p><?php echo esc_js(__('Checking transaction...', WC_COINPAY_TEXT_DOMAIN)); ?></p></div>');
-                $.post(ajaxurl, { action: 'coinpay_manual_verify', order_id: <?php echo intval($order_id); ?> }, function(response) {
+                $.post(ajaxurl, { action: 'coinpay_manual_verify', order_id: <?php echo intval($order_id); ?>, _ajax_nonce: '<?php echo esc_js(wp_create_nonce('coinpay_verify_' . $order_id)); ?>' }, function(response) {
                     $('#coinpay-manual-verify-result').html(response);
                     btn.prop('disabled', false);
                 });

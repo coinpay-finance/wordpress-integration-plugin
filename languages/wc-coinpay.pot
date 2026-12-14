@@ -50,16 +50,16 @@ msgstr ""
 msgid "API Key"
 msgstr ""
 
-msgid "Your CoinPay merchant API key, sent as-is in the Authorization header (no \"Bearer\" prefix needed)."
+msgid "Your CoinPay store API key. The server sends it as a Bearer token."
 msgstr ""
 
 msgid "Staging Mode"
 msgstr ""
 
-msgid "Use the CoinPay staging environment"
+msgid "Use a test API origin"
 msgstr ""
 
-msgid "Use CoinPay's staging API instead of production. Use this for testing only; no real crypto payments are processed."
+msgid "Staging mode requires an explicit HTTPS API origin below."
 msgstr ""
 
 msgid "Webhook Settings"
@@ -213,4 +213,19 @@ msgid "Re-check Transaction Status"
 msgstr ""
 
 msgid "Checking transaction..."
+msgstr ""
+
+msgid "Staging API origin"
+msgstr ""
+
+msgid "Required only in staging mode. Enter the HTTPS origin supplied for your test environment."
+msgstr ""
+
+msgid "CoinPay payment confirmation was reversed after a chain reorganisation."
+msgstr ""
+
+msgid "CoinPay requires a positive USD amount with at most two decimal places."
+msgstr ""
+
+msgid "Configure an HTTPS CoinPay API origin for staging mode."
 msgstr ""

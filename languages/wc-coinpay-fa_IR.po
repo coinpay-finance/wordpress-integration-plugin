@@ -52,17 +52,17 @@ msgstr "تنظیمات حساب کوین‌پی"
 msgid "API Key"
 msgstr "کلید API"
 
-msgid "Your CoinPay merchant API key, sent as-is in the Authorization header (no \"Bearer\" prefix needed)."
-msgstr "کلید API فروشنده شما در کوین‌پی که عیناً در هدر Authorization ارسال می‌شود (نیازی به پیشوند «Bearer» نیست)."
+msgid "Your CoinPay store API key. The server sends it as a Bearer token."
+msgstr "کلید API فروشگاه کوین‌پی را وارد کنید. سرور آن را به‌صورت توکن Bearer ارسال می‌کند."
 
 msgid "Staging Mode"
 msgstr "حالت آزمایشی (Staging)"
 
-msgid "Use the CoinPay staging environment"
-msgstr "استفاده از محیط آزمایشی کوین‌پی"
+msgid "Use a test API origin"
+msgstr "استفاده از نشانی API آزمایشی"
 
-msgid "Use CoinPay's staging API instead of production. Use this for testing only; no real crypto payments are processed."
-msgstr "استفاده از API آزمایشی کوین‌پی به‌جای محیط عملیاتی. این گزینه فقط برای تست است و هیچ پرداخت واقعی ارز دیجیتالی پردازش نمی‌شود."
+msgid "Staging mode requires an explicit HTTPS API origin below."
+msgstr "حالت آزمایشی به نشانی HTTPS مشخص برای API در بخش زیر نیاز دارد."
 
 msgid "Webhook Settings"
 msgstr "تنظیمات وب‌هوک"
@@ -216,3 +216,18 @@ msgstr "بررسی مجدد وضعیت تراکنش"
 
 msgid "Checking transaction..."
 msgstr "در حال بررسی تراکنش..."
+
+msgid "Staging API origin"
+msgstr "نشانی API آزمایشی"
+
+msgid "Required only in staging mode. Enter the HTTPS origin supplied for your test environment."
+msgstr "فقط در حالت آزمایشی لازم است. نشانی HTTPS محیط آزمایش خود را وارد کنید."
+
+msgid "CoinPay payment confirmation was reversed after a chain reorganisation."
+msgstr "تأیید پرداخت کوین‌پی پس از بازآرایی زنجیره برگشت خورد."
+
+msgid "CoinPay requires a positive USD amount with at most two decimal places."
+msgstr "کوین‌پی به مبلغ مثبت دلاری با حداکثر دو رقم اعشار نیاز دارد."
+
+msgid "Configure an HTTPS CoinPay API origin for staging mode."
+msgstr "برای حالت آزمایشی نشانی HTTPS API کوین‌پی را تنظیم کنید."
