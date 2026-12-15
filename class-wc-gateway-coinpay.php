@@ -308,7 +308,10 @@ function Load_CoinPay_Gateway() {
                             wp_redirect($redirect_url);
                             exit;
                         }
-                        $attempt++;
+                        if ($order->get_meta('_coinpay_expired_invoice_id') !== $existing_id) {
+                            $attempt++;
+                            $order->update_meta_data('_coinpay_expired_invoice_id', $existing_id);
+                        }
                     }
                     $order->update_meta_data('_coinpay_attempt', $attempt);
                     $order->save();
