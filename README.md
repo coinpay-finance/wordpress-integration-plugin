@@ -2,7 +2,7 @@
 
 Accept cryptocurrency payments through [CoinPay](https://coinpay.finance) in your WooCommerce store.
 
-This plugin talks to the CoinPay merchant payment API (`https://platform.coinpay.finance/api/v1/coin-pay`) — the same first-party contract implemented by CoinPay's official PHP, Laravel, and Go SDKs. It creates a payment, redirects the customer to CoinPay's hosted checkout, and relies on a signed server-to-server webhook (not the browser redirect) to mark the WooCommerce order as paid once the blockchain transaction actually confirms.
+This plugin calls the CoinPay merchant API at `https://api.coinpay.finance/v1/invoices`. It creates an invoice, redirects the customer to hosted checkout, and uses signed server-to-server events to confirm the WooCommerce order.
 
 ## Requirements
 
@@ -22,11 +22,11 @@ This plugin talks to the CoinPay merchant payment API (`https://platform.coinpay
 
 ### API key
 
-Paste your CoinPay merchant **API key** into the **API Key** field. It's sent as-is in the `Authorization` header of every API request (no `Bearer` prefix — CoinPay's API expects the raw key). If you paste a key that still has a `Bearer ` prefix from somewhere else, the plugin strips it automatically as a defensive measure, but you shouldn't need to include it.
+Paste a **store API key** into the **API Key** field. The WordPress server sends it as `Authorization: Bearer <key>`; it is never sent to the customer's browser. A pasted `Bearer ` prefix is stripped before storage by the client.
 
 ### Staging mode
 
-Check **Staging Mode** to point the plugin at CoinPay's staging environment (`https://staging.coinpay.finance/api/v1/coin-pay`) instead of production, for testing. A warning banner appears in the WordPress admin bar while staging mode is on so it's hard to leave on by accident.
+**Staging Mode** requires an explicit HTTPS **Staging API origin**. If the origin is missing, payment creation fails before any network request. The production API origin cannot be used while staging mode is enabled. Confirm that your test origin and store key are configured before checkout.
 
 ### Webhook setup
 
@@ -41,23 +41,22 @@ The webhook endpoint is a WordPress REST API route (not the older `woocommerce_a
 
 Two verification schemes are supported, matching what CoinPay's backend actually sends today:
 
-- **Primary — HMAC-SHA256**: the request carries `X-Coinpay-Signature: v1=<hex-hmac-sha256>`, `X-Coinpay-Timestamp`, and `X-Coinpay-Delivery` headers. The plugin recomputes the signature over `"{timestamp}.{deliveryId}.{rawBody}"` using your webhook secret, compares it with a constant-time comparison, and rejects anything whose timestamp is more than 300 seconds old or in the future (replay protection).
-- **Legacy (deprecated, still accepted)**: a static `SECRET` header compared directly (constant-time) against your configured webhook secret. CoinPay still sends this for senders that haven't moved to signature verification; new integrations should rely on the HMAC scheme.
+The request carries `CoinPay-Signature: t=<unix>,v1=<hex-hmac-sha256>` and `CoinPay-Delivery`. The HMAC covers `<t>.<rawBody>` with the 32-byte-or-longer webhook secret. The plugin rejects timestamps outside five minutes, invalid signatures and duplicate delivery IDs. Register and enable the webhook endpoint for this store in the CoinPay panel before accepting payments.
 
 The signature-verification logic lives in `includes/class-coinpay-webhook-verifier.php` and has no WordPress dependency, so it's covered by a PHPUnit test suite in `tests/` (see [Testing](#testing)) independent of a real WordPress install.
 
 ## How the payment flow works
 
 1. The customer chooses CoinPay at checkout and places the order. WooCommerce redirects them to this gateway's "pay for order" page.
-2. The plugin calls CoinPay's `POST /payment` endpoint with the order amount (in USD), a `redirect_url` pointing back to WooCommerce's own order-received ("thank you") page, and a `client_ref_id` derived from the order ID and order key. CoinPay returns a ready-to-use hosted checkout `url` and a `transaction_id`, which the plugin stores on the order and redirects the customer to directly — there's no separate "authorize, then build a start-pay URL" step.
+2. The plugin calls `POST /v1/invoices` with an exact USD decimal string, stable WooCommerce order ID and per-attempt idempotency key, a customer email and stable reference when available, and the order-received URL. It saves the returned invoice ID and redirects the customer to `checkout_url`. A repeat visit reuses an active invoice; an expired invoice starts a new attempt.
 3. The customer completes (or abandons) payment on CoinPay's hosted page and is redirected back to WooCommerce's order-received page. That page reflects the order's real, database-backed status — it never trusts anything in the redirect's query string — so if the payment hasn't confirmed yet, the customer sees a "your payment is awaiting confirmation" message instead of a false "paid" state.
-4. Once the blockchain transaction actually confirms, CoinPay calls your configured webhook. The plugin verifies the signature, looks up the order by the `transaction_id` it stored in step 2, and calls `$order->payment_complete()` — this is the only place in the plugin that ever marks an order as paid.
+4. CoinPay sends a signed `invoice.confirmed` event. The plugin verifies the signature and order reference, finds the saved invoice ID, and marks the order paid. An `invoice.pending` event after a chain reorganisation puts a previously paid order on hold for review.
 
 An order admin can also click **Re-check Transaction Status** on the order screen to manually call CoinPay's status-check endpoint and reconcile the order if a webhook was somehow missed.
 
 ## Currency
 
-CoinPay's `create payment` API takes a plain numeric `amount` **in US dollars** — there's no currency code parameter and no built-in FX conversion. This plugin does **not** perform currency conversion of its own. It only sends `wc_get_order()->get_total()` as-is, which is only correct if your store's active WooCommerce currency is already **USD**.
+The API supports fiat pricing. This plugin sends `price_currency: USD` and the WooCommerce total as a decimal string with at most two fractional digits. It does not convert other WooCommerce currencies.
 
 If your store currency is anything else, the plugin:
 

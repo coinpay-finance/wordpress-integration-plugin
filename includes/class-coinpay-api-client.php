@@ -4,24 +4,8 @@ if (!defined('ABSPATH')) {
 }
 
 /**
- * Thin HTTP client for the CoinPay merchant payment API.
- *
- * Replaces the previous CoinpayHelperClass.php, which despite its name
- * implemented ZarinPal's (an unrelated Iranian card-payment processor) API
- * end to end. This class implements the real CoinPay contract as confirmed
- * by the sibling coinpay/php-integration and coinpay/laravel-integration
- * SDKs being built against the same backend:
- *
- * - Base URL: https://platform.coinpay.finance/api/v1/coin-pay
- *   (staging: https://staging.coinpay.finance/api/v1/coin-pay)
- * - Auth header: `Authorization: <raw API key>` (no "Bearer " prefix)
- * - POST {baseUrl}/payment to create a payment
- * - GET {baseUrl} (the bare base URL, no further path) with a
- *   `transaction_id` query parameter to check a payment's status. This
- *   looks unusual for a REST API but is the confirmed contract used by
- *   every other first-party CoinPay SDK today - it is intentional, not a
- *   bug in this client. Worth confirming with the CoinPay API team if it
- *   is ever revisited.
+ * Thin HTTP client for the /v1/invoices merchant API. Amounts stay decimal
+ * strings; the store API key is sent only from the WordPress server.
  *
  * Uses WordPress's HTTP API (wp_remote_post/wp_remote_get) rather than raw
  * curl, consistent with WordPress.org plugin guidelines and with the
@@ -29,8 +13,7 @@ if (!defined('ABSPATH')) {
  */
 class CoinPay_Api_Client {
 
-    const PRODUCTION_BASE_URL = 'https://platform.coinpay.finance/api/v1/coin-pay';
-    const STAGING_BASE_URL    = 'https://staging.coinpay.finance/api/v1/coin-pay';
+    const PRODUCTION_BASE_URL = 'https://api.coinpay.finance';
 
     /** @var string */
     private $api_key;
@@ -42,9 +25,9 @@ class CoinPay_Api_Client {
     private $user_agent;
 
     /**
-     * @param string $api_key            The merchant's raw CoinPay API key.
-     * @param bool   $staging            Whether to use CoinPay's staging environment.
-     * @param string $base_url_override  Optional explicit base URL, takes precedence over $staging.
+     * @param string $api_key            Store API key.
+     * @param bool   $staging            Requires an explicit non-production API origin.
+     * @param string $base_url_override  Explicit API origin for staging or self-hosted testing.
      */
     public function __construct($api_key, $staging = false, $base_url_override = '') {
         $this->api_key = self::sanitize_api_key($api_key);
@@ -52,12 +35,15 @@ class CoinPay_Api_Client {
         if (!empty($base_url_override)) {
             $this->base_url = untrailingslashit($base_url_override);
         } else {
-            $this->base_url = $staging ? self::STAGING_BASE_URL : self::PRODUCTION_BASE_URL;
+            $this->base_url = $staging ? '' : self::PRODUCTION_BASE_URL;
+        }
+        if ($staging && $this->base_url === self::PRODUCTION_BASE_URL) {
+            $this->base_url = '';
         }
 
         $wc_version = (function_exists('WC') && WC()) ? WC()->version : 'n/a';
         $this->user_agent = sprintf(
-            'CoinPaySdk-WooCommerce/1.0 (WooCommerce %s; WordPress %s; PHP %s)',
+            'CoinPaySdk-WooCommerce/1.1 (WooCommerce %s; WordPress %s; PHP %s)',
             $wc_version,
             get_bloginfo('version'),
             PHP_VERSION
@@ -67,46 +53,49 @@ class CoinPay_Api_Client {
     /**
      * Create a new payment with the CoinPay API.
      *
-     * @param float  $amount         Amount to charge, in US dollars (CoinPay's API expects a
-     *                                dollar amount - there is no currency multiplier here, unlike
-     *                                the ZarinPal/Iranian-Rial logic this client replaces).
-     * @param string $redirect_url   URL the customer is sent back to after paying.
-     * @param string $client_ref_id  A unique reference ID for tracking the transaction (e.g. order id + order key).
-     * @param string $payer_identity Optional. Payer's email or phone number.
-     * @param string $name           Optional. Payer's full name.
-     * @param string $description    Optional. Human-readable payment description.
-     * @param string $national_code  Optional. Payer's national identification code.
+     * @param string $amount        USD decimal string (at most two fractional digits).
+     * @param string $redirect_url  WooCommerce's order-received URL.
+     * @param string $order_id      Stable WooCommerce order reference.
+     * @param string $payer_email   Optional payer email.
+     * @param string $name          Optional payer name.
+     * @param string $description   Optional order description.
+     * @param string $national_code Optional payer national code.
+     * @param string $payer_ref     Stable customer reference for registered users.
+     * @param string $idempotency_key Stable per payment attempt.
      *
      * @return array{url: string, transaction_id: string, status: mixed}
      *
      * @throws Exception If the request fails (network failure) or the API returns an error.
      */
-    public function create_payment($amount, $redirect_url, $client_ref_id, $payer_identity = '', $name = '', $description = '', $national_code = '') {
+    public function create_payment($amount, $redirect_url, $order_id, $payer_email = '', $name = '', $description = '', $national_code = '', $payer_ref = '', $idempotency_key = '') {
+        $amount = (string) $amount;
+        if (!preg_match('/\A(?:[1-9][0-9]*(?:\.[0-9]{1,2})?|0\.(?:0[1-9]|[1-9][0-9]?))\z/D', $amount)) {
+            throw new Exception(__('CoinPay requires a positive USD amount with at most two decimal places.', 'wc-coinpay'));
+        }
         $body = array(
-            'amount' => (float) $amount,
-            'redirect_url' => $redirect_url,
-            'client_ref_id' => $client_ref_id,
+            'price_currency' => 'USD',
+            'price_amount' => $amount,
+            'order_id' => (string) $order_id,
+            'success_url' => $redirect_url,
         );
 
-        if (!empty($payer_identity)) {
-            $body['payer_identity'] = $payer_identity;
-        }
-        if (!empty($name)) {
-            $body['name'] = $name;
-        }
+        $payer = array();
+        if ($payer_email !== '') $payer['email'] = (string) $payer_email;
+        if ($payer_ref !== '') $payer['ref'] = (string) $payer_ref;
+        if ($name !== '') $payer['name'] = (string) $name;
+        if ($national_code !== '') $payer['national_code'] = (string) $national_code;
+        if ($payer) $body['payer'] = $payer;
         if (!empty($description)) {
             $body['description'] = $description;
         }
-        if (!empty($national_code)) {
-            $body['national_code'] = $national_code;
-        }
 
-        list($status_code, $data) = $this->send('POST', $this->base_url . '/payment', $body);
+        $key = $idempotency_key !== '' ? $idempotency_key : 'woocommerce-' . $order_id;
+        list($status_code, $data) = $this->send('POST', '/v1/invoices', $body, array('Idempotency-Key' => $key));
 
-        if ($status_code === 200 && is_array($data) && !empty($data['status']) && !empty($data['url'])) {
+        if ($status_code === 201 && is_array($data) && !empty($data['id']) && !empty($data['checkout_url'])) {
             return array(
-                'url' => $data['url'],
-                'transaction_id' => isset($data['transaction_id']) ? (string) $data['transaction_id'] : '',
+                'url' => $data['checkout_url'],
+                'transaction_id' => (string) $data['id'],
                 'status' => $data['status'],
             );
         }
@@ -124,18 +113,19 @@ class CoinPay_Api_Client {
      * @throws Exception If the request fails (network failure) or the API returns an error.
      */
     public function check_status($transaction_id) {
-        $url = $this->base_url . '?' . http_build_query(array('transaction_id' => $transaction_id));
+        $url = '/v1/invoices/' . rawurlencode($transaction_id);
 
         list($status_code, $data) = $this->send('GET', $url);
 
-        if ($status_code === 200 && is_array($data) && !empty($data['status']) && isset($data['transaction_id'])) {
+        if ($status_code === 200 && is_array($data) && !empty($data['status']) && isset($data['id'])) {
             return array(
                 'status' => (string) $data['status'],
                 'amount' => isset($data['amount']) ? $data['amount'] : '',
-                'transaction_id' => (string) $data['transaction_id'],
+                'transaction_id' => (string) $data['id'],
                 'reason' => isset($data['reason']) ? (string) $data['reason'] : '',
-                'transaction_hash' => isset($data['transaction_hash']) ? (string) $data['transaction_hash'] : '',
-                'network' => isset($data['network']) ? (string) $data['network'] : '',
+                'transaction_hash' => '',
+                'network' => isset($data['asset']) ? (string) $data['asset'] : '',
+                'checkout_url' => isset($data['checkout_url']) ? (string) $data['checkout_url'] : '',
             );
         }
 
@@ -145,16 +135,21 @@ class CoinPay_Api_Client {
     /**
      * @return array{0: int, 1: array|string|null}
      */
-    private function send($method, $url, $body = null) {
+    private function send($method, $path, $body = null, $extra_headers = array()) {
+        if ($this->base_url === '' || !preg_match('~\Ahttps://[^/@?#]+\z~D', $this->base_url)) {
+            throw new Exception(__('Configure an HTTPS CoinPay API origin for staging mode.', 'wc-coinpay'));
+        }
+        $url = $this->base_url . $path;
         $args = array(
             'method' => $method,
-            'headers' => array(
-                'Authorization' => $this->api_key,
+            'headers' => array_merge(array(
+                'Authorization' => 'Bearer ' . $this->api_key,
                 'Content-Type' => 'application/json',
                 'Accept' => 'application/json',
                 'User-Agent' => $this->user_agent,
-            ),
+            ), $extra_headers),
             'timeout' => 20,
+            'redirection' => 0,
         );
 
         if ($method === 'POST') {
@@ -177,17 +172,15 @@ class CoinPay_Api_Client {
     }
 
     private function extract_error_message($data, $fallback) {
-        if (is_array($data) && !empty($data['message'])) {
-            return $data['message'];
+        if (is_array($data) && !empty($data['detail'])) {
+            return $data['detail'];
         }
 
         return $fallback;
     }
 
     /**
-     * Strip a "Bearer " prefix if present. CoinPay's API expects the raw
-     * key with no prefix, but this is kept as defensive input-cleaning in
-     * case a merchant pastes a key copied from somewhere that includes it.
+     * Strip a pasted Bearer prefix; requests add exactly one prefix.
      */
     public static function sanitize_api_key($key) {
         $key = trim((string) $key);
